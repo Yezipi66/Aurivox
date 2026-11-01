@@ -27,13 +27,15 @@
         "name": "gpt",
         "label": "GPT",
         "param": "gpt_model",
-        "applies_at": "call"
+        "applies_at": "call",
+        "switch": { "endpoint": "/set_gpt_weights", "query": "weights_path" }
       },
       {
         "name": "sovits",
         "label": "SoVITS",
         "param": "sovits_model",
-        "applies_at": "call"
+        "applies_at": "call",
+        "switch": { "endpoint": "/set_sovits_weights", "query": "weights_path" }
       }
     ],
     "default_base_url": "http://127.0.0.1:9880",
