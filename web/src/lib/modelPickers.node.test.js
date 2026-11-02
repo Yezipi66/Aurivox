@@ -190,7 +190,7 @@ test('摘要：item 为空 ⇒ 空串；路径不在清单里 ⇒ 不编一个�
 // 空下拉必须解释自己为什么空
 test('后端的诊断按 引擎 × 角色 取出来，⛔ 前端不拼话', () => {
   const assets = [
-    { voiceId: 'base', builtin: true, models: {}, model_notes: [{ engine: 'e1', code: 'checkpoints_dir_empty', text: '底模这一栏的空法' }] },
+    { voiceId: 'base', builtin: true, models: {}, model_notes: [{ engine: 'e1', code: 'no_scan_file', text: '底模这一栏的空法' }] },
     { voiceId: 'Alice', models: {}, model_notes: [
       { engine: 'e1', code: 'whole_dir_as_candidate', text: '第一句' },
       { engine: 'e2', code: 'loose_files', text: '别台引擎的' },
