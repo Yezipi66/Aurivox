@@ -1,0 +1,789 @@
+{
+  "_note": "实测节选（2026-11-03，engines/fish-audio，用自己 .venv 里的 python 跑 collectCliHelp）。完整 58 条 flag / 4 个源文件；这里只留推理入口那几个文件。判据：全量输出里没有一条 dest 含 lang（spark-tts 的 cli/SparkTTS.py 与 sparktts/ 整包也搜不到 language 参数，fish-audio 的 fish_speech/ 与 tools/ 同样搜不到 prompt_language），所以这一份是「真的没有语种落点」的负样本。",
+  "ok": true,
+  "sources": [
+    {
+      "file": "tools/api_client.py",
+      "ok": true,
+      "error": null,
+      "count": 22
+    },
+    {
+      "file": "tools/server/api_utils.py",
+      "ok": true,
+      "error": null,
+      "count": 13
+    },
+    {
+      "file": "tools/tts_sample.py",
+      "ok": true,
+      "error": null,
+      "count": 11
+    }
+  ],
+  "flags": [
+    {
+      "dest": "url",
+      "flags": [
+        "--url",
+        "-u"
+      ],
+      "is_option": true,
+      "help": "URL of the TTS server. The server decides which base model is loaded.",
+      "required": false,
+      "default": "http://127.0.0.1:8080/v1/tts",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "text",
+      "flags": [
+        "--text",
+        "-t"
+      ],
+      "is_option": true,
+      "help": "Text to be synthesized",
+      "required": true,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "reference_id",
+      "flags": [
+        "--reference_id",
+        "-id"
+      ],
+      "is_option": true,
+      "help": "ID of the reference voice to use for synthesis\n(Local: name of folder containing audios and files)",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "reference_audio",
+      "flags": [
+        "--reference_audio",
+        "-ra"
+      ],
+      "is_option": true,
+      "help": "Path to the audio file",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "reference_text",
+      "flags": [
+        "--reference_text",
+        "-rt"
+      ],
+      "is_option": true,
+      "help": "Reference text for voice synthesis",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "reference_speaker",
+      "flags": [
+        "--reference_speaker",
+        "-rs"
+      ],
+      "is_option": true,
+      "help": "Speaker ID (0-15) of each reference audio, written as <|speaker:N|> before reference texts that do not start with a speaker tag",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "output",
+      "flags": [
+        "--output",
+        "-o"
+      ],
+      "is_option": true,
+      "help": "Output audio file name",
+      "required": false,
+      "default": "generated_audio",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "play",
+      "flags": [
+        "--play"
+      ],
+      "is_option": true,
+      "help": "Whether to play audio after receiving data",
+      "required": false,
+      "default": true,
+      "choices": null,
+      "action": "BooleanOptionalAction",
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "format",
+      "flags": [
+        "--format"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": "wav",
+      "choices": [
+        "wav",
+        "pcm",
+        "mp3",
+        "opus"
+      ],
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "latency",
+      "flags": [
+        "--latency"
+      ],
+      "is_option": true,
+      "help": "Used in api.fish.audio/v1/tts",
+      "required": false,
+      "default": "normal",
+      "choices": [
+        "normal",
+        "balanced"
+      ],
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "max_new_tokens",
+      "flags": [
+        "--max_new_tokens"
+      ],
+      "is_option": true,
+      "help": "Maximum new tokens to generate per text chunk. Unset uses the server's default, 1024; 0 means the model's own cap (S2-Pro: the context length; Drama 3: 600 per chunk, 2048 with --single_chunk).",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "single_chunk",
+      "flags": [
+        "--single_chunk"
+      ],
+      "is_option": true,
+      "help": "Drama 3 only: generate the whole text in one pass instead of chunks",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": "store_true",
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "chunk_length",
+      "flags": [
+        "--chunk_length"
+      ],
+      "is_option": true,
+      "help": "Chunk length for synthesis (S2-Pro only; Drama 3 uses ~300-byte chunks)",
+      "required": false,
+      "default": 200,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "top_p",
+      "flags": [
+        "--top_p"
+      ],
+      "is_option": true,
+      "help": "Top-p sampling for synthesis",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "float",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "repetition_penalty",
+      "flags": [
+        "--repetition_penalty"
+      ],
+      "is_option": true,
+      "help": "Accepted for compatibility; S2-Pro and Drama 3 ignore it and use repetition-aware sampling",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "float",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "temperature",
+      "flags": [
+        "--temperature"
+      ],
+      "is_option": true,
+      "help": "Temperature for sampling",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "float",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "streaming",
+      "flags": [
+        "--streaming"
+      ],
+      "is_option": true,
+      "help": "Enable streaming response",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": "store_true",
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "channels",
+      "flags": [
+        "--channels"
+      ],
+      "is_option": true,
+      "help": "Number of audio channels",
+      "required": false,
+      "default": 1,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "rate",
+      "flags": [
+        "--rate"
+      ],
+      "is_option": true,
+      "help": "Sample rate for audio",
+      "required": false,
+      "default": 44100,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "use_memory_cache",
+      "flags": [
+        "--use_memory_cache"
+      ],
+      "is_option": true,
+      "help": "Cache encoded references codes in memory.\n",
+      "required": false,
+      "default": "off",
+      "choices": [
+        "on",
+        "off"
+      ],
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "seed",
+      "flags": [
+        "--seed"
+      ],
+      "is_option": true,
+      "help": "`None` means randomized inference, otherwise deterministic.\nIt can't be used for fixing a timbre.",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "api_key",
+      "flags": [
+        "--api_key"
+      ],
+      "is_option": true,
+      "help": "API key for authentication",
+      "required": false,
+      "default": "YOUR_API_KEY",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/api_client.py"
+    },
+    {
+      "dest": "mode",
+      "flags": [
+        "--mode"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": "tts",
+      "choices": [
+        "tts"
+      ],
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "llama_checkpoint_path",
+      "flags": [
+        "--llama-checkpoint-path"
+      ],
+      "is_option": true,
+      "help": "S2-Pro (dual_ar) or Drama 3 (fish_omni) checkpoint directory; the model type is detected from its config.json.",
+      "required": false,
+      "default": "checkpoints/s2-pro",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "decoder_checkpoint_path",
+      "flags": [
+        "--decoder-checkpoint-path"
+      ],
+      "is_option": true,
+      "help": "DAC codec weights. Defaults to <checkpoint>/codec.pth, else the sibling s2-pro/codec.pth.",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "decoder_config_name",
+      "flags": [
+        "--decoder-config-name"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": "modded_dac_vq",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "device",
+      "flags": [
+        "--device"
+      ],
+      "is_option": true,
+      "help": "Drama 3 only: plain 'cuda' takes the first min(4, visible) GPUs, or list them ('cuda:0,cuda:1,...'); the last one holds the tower and the codec.",
+      "required": false,
+      "default": "cuda",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "half",
+      "flags": [
+        "--half"
+      ],
+      "is_option": true,
+      "help": "float16 instead of bfloat16 (Drama 3 switches by itself before SM80).",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": "store_true",
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "compile",
+      "flags": [
+        "--compile"
+      ],
+      "is_option": true,
+      "help": "torch.compile (S2-Pro only).",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": "store_true",
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "reference_sampling",
+      "flags": [
+        "--reference-sampling"
+      ],
+      "is_option": true,
+      "help": "Drama 3 only: sample with Fish Audio's reference sampling, which reads the request's epsilon_cutoff (default 1e-3). Recommended request parameters: temperature 1.0, top_p 1.0.",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": "store_true",
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "reference_sampling_fallback",
+      "flags": [
+        "--reference-sampling-fallback"
+      ],
+      "is_option": true,
+      "help": "Under --reference-sampling, what replaces a main token found among the last 16: the most probable candidate (argmax) or a draw at temperature 1.0, top-p 0.95, top-k 30 (ras).",
+      "required": false,
+      "default": "argmax",
+      "choices": [
+        "argmax",
+        "ras"
+      ],
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "max_text_length",
+      "flags": [
+        "--max-text-length"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": 0,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "listen",
+      "flags": [
+        "--listen"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": "127.0.0.1:8080",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "workers",
+      "flags": [
+        "--workers"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": 1,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "api_key",
+      "flags": [
+        "--api-key"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/server/api_utils.py"
+    },
+    {
+      "dest": "url",
+      "flags": [
+        "--url",
+        "-u"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": "http://127.0.0.1:8080/v1/tts",
+      "choices": null,
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "ref_audio",
+      "flags": [
+        "--ref-audio",
+        "-r"
+      ],
+      "is_option": true,
+      "help": "reference audio",
+      "required": false,
+      "default": "test.wav",
+      "choices": null,
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "ref_text",
+      "flags": [
+        "--ref-text"
+      ],
+      "is_option": true,
+      "help": "transcript of the reference",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "text",
+      "flags": [
+        "--text",
+        "-t"
+      ],
+      "is_option": true,
+      "help": "one passage per argument (repeat -t for several)",
+      "required": true,
+      "default": null,
+      "choices": null,
+      "action": "extend",
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "out_dir",
+      "flags": [
+        "--out-dir",
+        "-o"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": "outputs/tts_sample",
+      "choices": null,
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "prefix",
+      "flags": [
+        "--prefix"
+      ],
+      "is_option": true,
+      "help": "output file name prefix",
+      "required": false,
+      "default": "sample",
+      "choices": null,
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "temperature",
+      "flags": [
+        "--temperature"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "float",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "top_p",
+      "flags": [
+        "--top-p"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "float",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "max_new_tokens",
+      "flags": [
+        "--max-new-tokens"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "format",
+      "flags": [
+        "--format"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": "wav",
+      "choices": null,
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    },
+    {
+      "dest": "timeout",
+      "flags": [
+        "--timeout"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": 600,
+      "choices": null,
+      "action": null,
+      "type": "float",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "tools/tts_sample.py"
+    }
+  ]
+}

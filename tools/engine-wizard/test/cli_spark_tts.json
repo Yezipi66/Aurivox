@@ -1,0 +1,173 @@
+{
+  "_note": "实测节选（2026-11-03，engines/spark-tts，用自己 .venv 里的 python 跑 collectCliHelp）。完整 58 条 flag / 6 个源文件；这里只留推理入口那几个文件。判据：全量输出里没有一条 dest 含 lang（spark-tts 的 cli/SparkTTS.py 与 sparktts/ 整包也搜不到 language 参数，fish-audio 的 fish_speech/ 与 tools/ 同样搜不到 prompt_language），所以这一份是「真的没有语种落点」的负样本。",
+  "ok": true,
+  "sources": [
+    {
+      "file": "cli/inference.py",
+      "ok": true,
+      "error": null,
+      "count": 9
+    }
+  ],
+  "flags": [
+    {
+      "dest": "model_dir",
+      "flags": [
+        "--model_dir"
+      ],
+      "is_option": true,
+      "help": "Path to the model directory",
+      "required": false,
+      "default": "pretrained_models/Spark-TTS-0.5B",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    },
+    {
+      "dest": "save_dir",
+      "flags": [
+        "--save_dir"
+      ],
+      "is_option": true,
+      "help": "Directory to save generated audio files",
+      "required": false,
+      "default": "example/results",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    },
+    {
+      "dest": "device",
+      "flags": [
+        "--device"
+      ],
+      "is_option": true,
+      "help": "CUDA device number",
+      "required": false,
+      "default": 0,
+      "choices": null,
+      "action": null,
+      "type": "int",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    },
+    {
+      "dest": "text",
+      "flags": [
+        "--text"
+      ],
+      "is_option": true,
+      "help": "Text for TTS generation",
+      "required": true,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    },
+    {
+      "dest": "prompt_text",
+      "flags": [
+        "--prompt_text"
+      ],
+      "is_option": true,
+      "help": "Transcript of prompt audio",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    },
+    {
+      "dest": "prompt_speech_path",
+      "flags": [
+        "--prompt_speech_path"
+      ],
+      "is_option": true,
+      "help": "Path to the prompt audio file",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    },
+    {
+      "dest": "gender",
+      "flags": [
+        "--gender"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": null,
+      "choices": [
+        "male",
+        "female"
+      ],
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    },
+    {
+      "dest": "pitch",
+      "flags": [
+        "--pitch"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": null,
+      "choices": [
+        "very_low",
+        "low",
+        "moderate",
+        "high",
+        "very_high"
+      ],
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    },
+    {
+      "dest": "speed",
+      "flags": [
+        "--speed"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": null,
+      "choices": [
+        "very_low",
+        "low",
+        "moderate",
+        "high",
+        "very_high"
+      ],
+      "action": null,
+      "type": null,
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "cli/inference.py"
+    }
+  ]
+}

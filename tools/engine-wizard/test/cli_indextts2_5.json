@@ -1,0 +1,167 @@
+{
+  "_note": "实测节选（2026-11-03，D:/Project/.../engines/indextts2.5，用它自己 .venv 里的 python 跑 collectCliHelp）。完整结果是 30 个源文件 / 282 条 flag；这里只留名片 call.args 驱动的 indextts/cli.py 那 8 个 flag，加上全目录里 dest 含 lang 的那条（来自 indextts/infer_v2_5.py 的 __main__ 解析器）。为什么要留后者：它正是「引擎里有、名片用不到」那种落点。",
+  "ok": true,
+  "sources": [
+    {
+      "file": "indextts/cli.py",
+      "ok": true,
+      "count": 8
+    },
+    {
+      "file": "indextts/infer_v2_5.py",
+      "ok": true,
+      "count": 7
+    }
+  ],
+  "flags": [
+    {
+      "dest": "model_dir",
+      "flags": [
+        "--model-dir"
+      ],
+      "is_option": true,
+      "help": "Model directory",
+      "required": false,
+      "default": "checkpoints",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": "download",
+      "source_file": "indextts/cli.py"
+    },
+    {
+      "dest": "text",
+      "flags": [
+        "text"
+      ],
+      "is_option": false,
+      "help": "Text to be synthesized",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": "infer",
+      "source_file": "indextts/cli.py"
+    },
+    {
+      "dest": "voice",
+      "flags": [
+        "-v",
+        "--voice"
+      ],
+      "is_option": true,
+      "help": "Path to the audio prompt file",
+      "required": true,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": "infer",
+      "source_file": "indextts/cli.py"
+    },
+    {
+      "dest": "output_path",
+      "flags": [
+        "-o",
+        "--output_path"
+      ],
+      "is_option": true,
+      "help": "Path to the output wav file",
+      "required": false,
+      "default": "gen.wav",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": "infer",
+      "source_file": "indextts/cli.py"
+    },
+    {
+      "dest": "config",
+      "flags": [
+        "-c",
+        "--config"
+      ],
+      "is_option": true,
+      "help": "Path to the config file",
+      "required": false,
+      "default": "checkpoints/config.yaml",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": "infer",
+      "source_file": "indextts/cli.py"
+    },
+    {
+      "dest": "fp16",
+      "flags": [
+        "--fp16"
+      ],
+      "is_option": true,
+      "help": "Use FP16 for inference",
+      "required": false,
+      "default": false,
+      "choices": null,
+      "action": "store_true",
+      "type": null,
+      "metavar": null,
+      "subcommand": "infer",
+      "source_file": "indextts/cli.py"
+    },
+    {
+      "dest": "force",
+      "flags": [
+        "-f",
+        "--force"
+      ],
+      "is_option": true,
+      "help": "Overwrite output file if exists",
+      "required": false,
+      "default": false,
+      "choices": null,
+      "action": "store_true",
+      "type": null,
+      "metavar": null,
+      "subcommand": "infer",
+      "source_file": "indextts/cli.py"
+    },
+    {
+      "dest": "device",
+      "flags": [
+        "-d",
+        "--device"
+      ],
+      "is_option": true,
+      "help": "Device (cpu, cuda, mps, xpu)",
+      "required": false,
+      "default": null,
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": "infer",
+      "source_file": "indextts/cli.py"
+    },
+    {
+      "dest": "lang",
+      "flags": [
+        "--lang"
+      ],
+      "is_option": true,
+      "help": null,
+      "required": false,
+      "default": "ZH",
+      "choices": null,
+      "action": null,
+      "type": "str",
+      "metavar": null,
+      "subcommand": null,
+      "source_file": "indextts/infer_v2_5.py"
+    }
+  ]
+}
