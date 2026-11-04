@@ -103,6 +103,62 @@
         ]
       },
       "cwd": "."
+    },
+
+    "_comment_language": [
+      "语种这一格：落点叫什么、能吃哪几个值。",
+      "",
+      "那六个取值以前写死在 web/src/lib/langOptions.js 的 TARGET_LANG_OPTIONS 里 ——",
+      "all_zh / auto_zh_ja_yue 这一串是 GPT-SoVITS 自己的 mode 写法（引擎侧在",
+      "TextPreprocessor 里按它选分句与 G2P 路径），不是平台的词。写死在界面上的后果是：",
+      "换一台把语种写成 zh / en / auto 的引擎，下拉照旧画、值照旧发，而引擎读不到 ——",
+      "症状是「换了语种、声音没变、也不报错」。",
+      "⇒ 取值范围归这台引擎自己声明，界面照这份画下拉。",
+      "",
+      "这一段没有「什么时候吃进去」这个键：这台引擎的 /tts 每次请求都带 text_lang，",
+      "换语种不必重开进程，所以它本来就走 maps.text_lang 那条路。",
+      "开进程才吃进语种的引擎把参数名列进 params.load_time，不写这一段。",
+      "落点与 maps.text_lang 是同一个名字，这里不重复声明键名以外的东西：",
+      "maps 说「平台的词翻成哪个引擎键」，这一段只说「这一格能填什么」。"
+    ],
+    "language": {
+      "param": "text_lang",
+      "default": "auto_zh_ja_yue",
+      "choices": [
+        { "value": "auto_zh_ja_yue", "label": "Auto" },
+        { "value": "all_zh", "label": "Mandarin (普通话)" },
+        { "value": "all_yue", "label": "Cantonese (粤语)" },
+        { "value": "all_ja", "label": "Japanese (日本語)" },
+        { "value": "en", "label": "English" },
+        { "value": "all_ko", "label": "Korean (한국어)" }
+      ]
+    },
+
+    "_comment_pron": [
+      "读音这一格：这台引擎收读音的形状。",
+      "",
+      "modes=[overrides]：GPT-SoVITS 只收带外覆盖。infer_server.py 收 pron_overrides /",
+      "lang_overrides，落到 gsv_code/text/pron_correction.py 的 set_context，在 g2p 那个",
+      "chokepoint 上逐词替换；文本本身不带任何标记语法。",
+      "⚠ 它不认内联：TextPreprocessor.py 里没有标记语法可走（只有标点替换和韩语 re.sub），",
+      "   把读音拼进文本只会当成待合成的字念出来。所以这里不写 inline_template。",
+      "它也不收音素输入：/tts 的输入永远是文本，音素由引擎自己的 G2P 现算。",
+      "",
+      "notation 逐条来自 pron_correction.py 的 preview()（文件里写着每种语言的 token 形状）：",
+      "  zh 词→逐字带调拼音（pinyin） · yue 粤语→ jyutping · ja 假名（kana）",
+      "  en ARPAbet（arpabet） · ko 音节（hangul）",
+      "候选读音由引擎自己的 /pron/preview 给，平台不代拼、也不校验拼法：那串是引擎的原话。",
+      "这里填的是平台的记法词（界面用它决定「读法」那一栏长什么样），不是引擎文档里的名字。"
+    ],
+    "pron": {
+      "modes": ["overrides"],
+      "notation": {
+        "zh": "pinyin",
+        "yue": "jyutping",
+        "ja": "kana",
+        "en": "arpabet",
+        "ko": "hangul"
+      }
     }
   },
   "invocation": {
