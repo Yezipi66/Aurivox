@@ -473,6 +473,13 @@ def argv_slot_names(argv):
 # ---------------------------------------------------------------------------
 # 1.5) kind="cli"：一个参数 → 命令行上的 0..N 个词
 # ---------------------------------------------------------------------------
+# 平台词「不指定」：请求体里那个参数的值是它时，那个开关整个不上命令行。
+# 它与 lib/engines/payload.js 的 NO_SET_LANG 是同一个词，两份各写一处：那一份管 Node
+# 这一侧，这一份管宿主这一侧，跨语言的两侧没有共享常量可读。写成大写是因为语种码在这个
+# 域里都是小写，而语种那一格收用户自己打的值，大写的那一个词撞不上一个真取值。
+NO_SET_LANG = "NO_SET"
+
+
 # 这一段是 `call.args` 那份表的唯一解释处，而且它必须穷举：没有
 # 「其余情况看着办」的分支。看着办 = 宿主替名片作者猜，猜错不报错，
 # 只是那个开关没上命令行，声音悄悄变了。
@@ -503,6 +510,12 @@ def _render_cli_arg(name, entry, value):
     if _is_absent(value):
         return []
     style = entry.get("style") or "value"
+
+    # 「不发」在三种 style 上都该是「一个词都不上命令行」，所以判在 style 分支之前：
+    # 值 None 那一条只盖到 style="value"，而 boolean_optional 拿到一个 falsy 会拼出
+    # --no-xxx，那是发一个相反的意思，不是不发。
+    if value == NO_SET_LANG:
+        return []
 
     if style == "boolean":
         # 真才出现；假就整个不出现（上游没有否定式可用）
@@ -1039,7 +1052,10 @@ class Engine(object):
 
         # 空值不往下游传：与 cli 形态同一条判据（见 _is_absent）。空串作为 kwargs
         #   到了上游常常是「有一个空路径」或「有一段空文本」，比不传更容易出错。
-        kwargs = {k: v for k, v in call_params.items() if not _is_absent(v)}
+        # 「不指定」在这条出口上同样不是一个值：它得整个不在 kwargs 里，上游方法才会
+        #   用它自己那个默认。留着一个平台词在上游的参数表里，等于让上游去读它。
+        kwargs = {k: v for k, v in call_params.items()
+                  if not _is_absent(v) and v != NO_SET_LANG}
         _apply_param_aliases(self.call, kwargs)
         kwargs[bind["text"]] = text
         # 方法级 requires_ref_audio=False（用内置音色，不要参考音频），而顶层 bind
