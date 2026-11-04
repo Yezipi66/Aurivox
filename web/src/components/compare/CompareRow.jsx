@@ -45,7 +45,7 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
   // 这一行读音校对面板使用的语系。
   const rowPronLang = _rowTargetFam || _rowBaseFam
   // 这一行逐字强制反向语言的汉字方向，没有则为 null。
-  const rowHanDir = hanOverrideDirection(effTextLang, rowVoiceLang)
+  const rowHanDir = hanOverrideDirection(effTextLang, rowVoiceLang, engine)
   const rowHanForced = row.hanForced || []
   const [showRowTextPrep, setShowRowTextPrep] = useState(false)
   // 参考来源：'slices'（本音色的切片，默认）、'cross'（别的音色）、'custom'（自备文件）。

@@ -94,7 +94,8 @@ function RowAudio({ url }) {
 
 // engineId 传给 TextPrepModal，用于 /api/pron/preview。
 // 该接口的 engine_id 必传，平台不代为选择引擎。
-export default function ReferenceTranscriptProofing({ voiceId, onClose, onSaved, onRerunAsr, asrRunning, engineId }) {
+// engine 是整个引擎对象：逐字框选的候选来自它声明的语种取值范围，只传 id 就长不出这一排。
+export default function ReferenceTranscriptProofing({ voiceId, onClose, onSaved, onRerunAsr, asrRunning, engineId, engine }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [buckets, setBuckets] = useState([])
@@ -159,7 +160,7 @@ export default function ReferenceTranscriptProofing({ voiceId, onClose, onSaved,
   const proofText = proofIdx != null ? (rows[proofIdx]?.text || '') : ''
   const setProofText = (t) => { if (proofIdx != null) setRowText(proofIdx, t) }
   const panelLang = language
-  const hanDir = hanOverrideDirection(language, language)
+  const hanDir = hanOverrideDirection(language, language, engine)
 
   const provLabel = provenance && provenance.source
     ? ({ machine_generated: 'Machine-generated', human_edited: 'Human-edited', human_verified: 'Human-verified' }[provenance.source] || provenance.source)

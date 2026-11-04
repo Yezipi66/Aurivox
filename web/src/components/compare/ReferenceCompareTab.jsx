@@ -87,7 +87,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
     // 按生成页的配方结构钉住读音校对：
     // 平铺的基础覆盖 + lang_overrides + han_readings（服务端负责合并）。
     const rEff = row.textLang || defaultTextLang || rmVoiceLang || 'ja'
-    const rDir = hanOverrideDirection(rEff, rmVoiceLang)
+    const rDir = hanOverrideDirection(rEff, rmVoiceLang, engine)
     // 这一行自己的文本，没有就用共享的默认文本：
     // 那正是这份配方回放时面对的正文，也是存下来的 @N 下标要对齐的正文。
     const rText = (row.text && row.text.trim()) ? row.text : defaultText
@@ -149,7 +149,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
   const _cmpTargetFam = normalizeLangFamily(defaultTextLang)
   // 共享对比文本的读音校对与逐字汉语言种载荷。
   const defaultPanelLang = _cmpTargetFam || _cmpBaseFam || 'ja'
-  const defaultHanDir = hanOverrideDirection(defaultTextLang, voiceLang)
+  const defaultHanDir = hanOverrideDirection(defaultTextLang, voiceLang, engine)
   const defaultLangOverrides = buildLangOverrides(defaultHanDir, defaultHanForced, defaultText)
   const defaultPronPayload = buildPronPayload(defaultPronOverrides, defaultPanelLang, defaultHanDir, defaultHanForced, defaultHanReadings)
 
@@ -396,7 +396,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
       // 行内的永远优先。
       const usingDefaultText = !(row.text && row.text.trim())
       const rEff = body.text_lang
-      const rDir = hanOverrideDirection(rEff, rowVoiceLang)
+      const rDir = hanOverrideDirection(rEff, rowVoiceLang, engine)
       const rPanel = normalizeLangFamily(rEff) || String(rowVoiceLang || '').replace(/^all_/, '') || 'ja'
       // body.text 就是这次请求要合成的那个字符串，所以存下来的 @N 下标
       // 只按它来剪。

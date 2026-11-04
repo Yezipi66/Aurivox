@@ -1079,6 +1079,8 @@ function AssetsTab({ engine, voices, selectedVoice, setSelectedVoice, setPage, l
         <ReferenceTranscriptProofing
           voiceId={proofTarget.id}
           engineId={engine?.id}
+          // 整个引擎对象：逐字框选那一栏的语种候选按名片声明的取值范围长，只给 id 长不出来。
+          engine={engine}
           asrRunning={transcribeJobs[proofTarget.id]?.status === 'running'}
           onClose={() => setProofTarget(null)}
           onSaved={() => {

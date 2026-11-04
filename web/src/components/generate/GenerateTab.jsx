@@ -283,7 +283,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   const _targetFam = normalizeLangFamily(textLang)
   const langMismatch = !!_targetFam && _targetFam !== _baseLangFam    // 目标语言与微调语言不符
   const panelLang = _targetFam || _baseLangFam                         // 读音校对面板跟随目标语言
-  const hanDir = hanOverrideDirection(textLang, lang)                  // 反向语言的方向（或 null）
+  const hanDir = hanOverrideDirection(textLang, lang, engine)     // 逐字覆盖的方向（或 null），候选来自名片
   // 语言栏的候选与当前值的说明。候选 = 名片声明的取值范围（名片没声明时沿用平台那份表）在前、
   // 用户在这台引擎上打过的附在后面；说明只在当前值不是名片声明的那几个时出现。
   // 「不指定」由 withNoSetChoice 接在 Auto 后面：那一档不是引擎的取值，是平台的一档，
