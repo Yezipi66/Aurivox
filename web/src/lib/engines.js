@@ -3,7 +3,7 @@
 
 // 必须带 .js 后缀：`node --test` 不能解析无后缀导入。
 import { api } from './api.js'
-import { defaultTargetLang } from './langOptions.js'
+import { defaultTargetLang, NO_SET_LANG } from './langOptions.js'
 
 export const TIERS = ['common', 'advanced']
 
@@ -74,6 +74,21 @@ export function languageChoices (engine) {
   return Array.isArray(choices) && choices.length ? choices : null
 }
 
+// 「不指定」由平台接在候选表里，位置紧跟 Auto。
+//   为什么不等名片自己写：名片的取值范围说的是「这台引擎能吃哪几个语种写法」，
+//   而这一档说的不是语种写法，是「语种那个键这次不发」。等每张名片抄一遍，
+//   抄漏的那台就没有这一档，而界面上看不出差别。
+//   为什么紧跟 Auto：这两项的区别只有「发不发那个键」一句话，隔开了就会被读成
+//   两个相近的取值。名片那份表里往往第一个就是 Auto 那一档。
+export function withNoSetChoice (choices) {
+  const list = Array.isArray(choices) ? choices : []
+  if (list.some((c) => c && c.value === NO_SET_LANG)) return list
+  const item = { value: NO_SET_LANG, label: 'No Set' }
+  const autoAt = list.findIndex((c) => c && String(c.value).startsWith('auto'))
+  if (autoAt < 0) return [...list, item]
+  return [...list.slice(0, autoAt + 1), item, ...list.slice(autoAt + 1)]
+}
+
 // 语言栏开不开：名片声明了语种落点才开。
 // 后端已经把「language 段」和「老名片只有 maps.text_lang」合成同一个 language 交出来，
 // 所以这里只判这一个键。language 这个键本身不在（后端比前端旧）时退回 mapped_keys，
@@ -89,13 +104,19 @@ export function hasLanguageBar (engine) {
 // 可能根本不在范围里：画出来是一个选不中的空框，发出去是一个引擎不认的串，两处都不报错。
 // 所以顺序是：音色推出来的值（在范围里才算）→ 名片声明的默认值 → 名片声明的第一个取值。
 // 名片没声明取值范围时原样退回音色推的值，行为与这一格出现之前一致。
+// 初值也不许自己走到「不指定」那一档：那一档说的是「这个键这次不发」，是要用户自己说出口
+// 的决定，不是能替用户选好的默认值。落点漏发一次是不出声，而初值挑中它等于每次进这一格都漏发。
+// 这一档本不在名片那份表里（平台后接的），这里挡的是 default 或第一个取值被写成那个词的情况。
 export function initialTextLang (engine, voiceLang) {
   const byVoice = defaultTargetLang(voiceLang)
   const declared = languageChoices(engine)
   if (!declared) return byVoice
-  if (declared.some(c => c.value === byVoice)) return byVoice
+  const sendable = declared.filter(c => c && c.value !== NO_SET_LANG)
+  if (byVoice !== NO_SET_LANG && sendable.some(c => c.value === byVoice)) return byVoice
   const d = engine.language.default
-  return d === undefined || d === null ? declared[0].value : d
+  if (d !== undefined && d !== null && d !== NO_SET_LANG) return d
+  // 那份表里没有可发的取值时退回音色推的值，与「名片没声明取值范围」那条路径同一个落点。
+  return sendable.length ? sendable[0].value : byVoice
 }
 
 // 语言栏的候选 = 名片声明的取值范围在前，用户在这台引擎上自己打过的附在后面。
@@ -129,8 +150,13 @@ export function mergeLangCandidates (base, customs) {
 // 值认不认由引擎自己决定，而引擎拒绝往往要等到推理那一刻。
 export function languageBarNote (engine, value) {
   const declared = languageChoices(engine)
-  if (!declared) return 'undeclared'
   const v = String(value === null || value === undefined ? '' : value).trim()
+  // 「不指定」先挡掉：它不是发给引擎的一个值，而是「这个键这次不发」，
+  // 引擎认不认这一档没有意义，名片声明没声明取值范围都不改变这一件事。
+  // 少了这一句，老名片那台会把它报成 undeclared、声明了值域那台会报成 custom，
+  // 两处都在向用户暗示「这是一个语种」。
+  if (v === NO_SET_LANG) return null
+  if (!declared) return 'undeclared'
   if (!v) return null
   return declared.some(c => c && c.value === v) ? null : 'custom'
 }

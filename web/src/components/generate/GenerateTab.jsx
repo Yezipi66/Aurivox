@@ -13,13 +13,13 @@ import { useAssetsWithModels } from '../../lib/models'
 import { slotsOf, candidatesForSlot, flattenGroups, itemLabel,
          reconcileSelection, weightsToSend, launchWeightsToSend, weightsFromParams,
          slotsNeedingRelaunch, voicesForEngine, modelNotesFor } from '../../lib/modelPickers.pure.js'
-import { TARGET_LANG_OPTIONS, normalizeLangFamily } from '../../lib/langOptions'
+import { TARGET_LANG_OPTIONS, normalizeLangFamily, NO_SET_LANG } from '../../lib/langOptions'
 import { outputsError } from '../../lib/apiError'
 import { pickDefaultRef, sameRefPath } from '../../lib/refAudio'
 import { useT } from '../../lib/i18n'
 import { recipeToGenerateParams, weightsToRecipeFields } from '../../lib/recipes'
 // fieldLabel / fieldHelp / recipePath 只在 ParamField 里用了，这里不 import。
-import { fieldsForTier, initialParamValues, coerceParamValue, paramsToSend, paramsByPhase, hasMappedKey, hasLanguageBar, isFieldVisible, languageChoices, initialTextLang, mergeLangCandidates, languageBarNote, hasPronBar, pronModes, initialPronMode, PRON_MODE_LABEL } from '../../lib/engines'
+import { fieldsForTier, initialParamValues, coerceParamValue, paramsToSend, paramsByPhase, hasMappedKey, hasLanguageBar, isFieldVisible, languageChoices, withNoSetChoice, initialTextLang, mergeLangCandidates, languageBarNote, hasPronBar, pronModes, initialPronMode, PRON_MODE_LABEL } from '../../lib/engines'
 import { useSelectSources } from '../../lib/useSelectSources'
 import { optionsForField } from '../../lib/selectSources.pure'
 import { CollapsibleSegments } from './GenerateBits'
@@ -286,12 +286,15 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   const hanDir = hanOverrideDirection(textLang, lang)                  // 反向语言的方向（或 null）
   // 语言栏的候选与当前值的说明。候选 = 名片声明的取值范围（名片没声明时沿用平台那份表）在前、
   // 用户在这台引擎上打过的附在后面；说明只在当前值不是名片声明的那几个时出现。
-  const langBase = languageChoices(engine) || TARGET_LANG_OPTIONS
+  // 「不指定」由 withNoSetChoice 接在 Auto 后面：那一档不是引擎的取值，是平台的一档，
+  // 名片那份表里不会有它，等每张名片抄一遍就有抄漏的那台。
+  const langBase = withNoSetChoice(languageChoices(engine) || TARGET_LANG_OPTIONS)
   const langCandidates = mergeLangCandidates(langBase, (engine && customTextLangs[engine.id]) || [])
   // 说明只在语言栏真的开着时才算：那两句说的都是「这一格里的值」，格子不在就没资格说话。
   const langBarNote = hasLanguageBar(engine) ? languageBarNote(engine, textLang) : null
   // 一个值打完就算定下来：回车和失焦是「这就是我要的」那两个信号，打字途中的半途字符串不记。
-  // 清空不算一个取值：语种这一格没有「不设」这一项，退回初值，而不是发一个空串出去。
+  // 清空不算一个取值：要「这一次不发语种那个键」有「不指定」那一档，选了它才算说出口；
+  // 留空退回初值，是因为空串在每一个出口上都是一个值，不是一个停止的信号。
   function commitTypedLang (raw) {
     const v = String(raw === null || raw === undefined ? '' : raw).trim()
     if (!v) { setTextLang(initialTextLang(engine, lang)); return }
@@ -815,7 +818,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                       onKeyDown={e => { if (e.key === 'Enter') commitTypedLang(e.target.value) }}
                       onBlur={e => commitTypedLang(e.target.value)} />
                     <datalist id={LANG_BAR_LIST_ID}>
-                      {langCandidates.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                      {langCandidates.map(o => <option key={o.value} value={o.value}>{o.value === NO_SET_LANG ? t('No Set', '不指定') : o.label}</option>)}
                     </datalist>
                   </span>
                 )}
@@ -823,6 +826,14 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
               {langMismatch && (
                 <div className="field-hint" style={{ color: 'var(--warning)', marginTop: 'var(--sp-4)' }}>
                   Target language differs from the fine-tuned language ({String(lang || '').toUpperCase()}). Inference quality may be affected.
+                </div>
+              )}
+              {/* 「不指定」和 Auto 挨着放，差别只有一句话：一个不发那个键，一个发一个值。
+                  不把这句写在格子下面，两档就会被读成两种相近的自动判定。 */}
+              {textLang === NO_SET_LANG && (
+                <div className="field-hint" style={{ color: 'var(--muted)', marginTop: 4 }}>
+                  {t('No Set: the target-language key is not sent to the engine at all this time. Auto is different: it sends that key with the value the engine itself uses for auto-detection.',
+                     '不指定：这一次不把语种那个键发给引擎。Auto 是另一件事：它把那个键发出去，值是这台引擎自己拿来判定语种的那一个。')}
                 </div>
               )}
               {langBarNote && (
