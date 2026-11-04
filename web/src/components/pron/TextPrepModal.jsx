@@ -10,7 +10,7 @@ import { langName } from './PronProofing'
 // ：新增 `engineId`，一路传到两个会发 /pron/preview 的孩子。
 //   4 个渲染点都必须传，漏一个的表现是"那个页面的读音预览安静地不工作"。
 //   `pronEngineId.node.test.js` 有一条守卫逐个点名盯着它们。
-function TextPrepModal({ onClose, text, setText, panelLang, pronOverrides, setPronOverrides, hanDirection, hanForced, setHanForced, hanReadings, setHanReadings, engineId }) {
+function TextPrepModal({ onClose, text, setText, panelLang, pronOverrides, setPronOverrides, hanDirection, hanForced, setHanForced, hanReadings, setHanReadings, engineId, deliveryModes, notationByLang }) {
   const { t } = useT()
   const dragActiveRef = useRef(false)
   const backdropPointerDownRef = useRef(false)
@@ -75,6 +75,8 @@ function TextPrepModal({ onClose, text, setText, panelLang, pronOverrides, setPr
               mutedLangByPosition={mutedLangByPosition}
               mutedLangLabel={hanDirection ? t('another Han language', '另一种汉字语言') : null}
               engineId={engineId}
+              deliveryModes={deliveryModes}
+              notationByLang={notationByLang}
             />
           </div>
           <HanFinalPreview text={text} direction={hanDirection} forced={hanForced} />

@@ -3,6 +3,7 @@
 
 // 必须带 .js 后缀：`node --test` 不能解析无后缀导入。
 import { api } from './api.js'
+import { defaultTargetLang } from './langOptions.js'
 
 export const TIERS = ['common', 'advanced']
 
@@ -59,6 +60,138 @@ export function hasMappedKey(engine, key) {
   const keys = engine.mapped_keys
   if (!Array.isArray(keys)) return true
   return keys.includes(key)
+}
+
+// 语言栏的取值范围：名片声明了就一律听名片的。
+//   为什么这一只要单独有：界面原先只写死一串取值（all_zh / auto_zh_ja_yue / …），
+//   那是其中一台引擎的私有写法。换一台把语种写成 zh / en / auto 的引擎，
+//   下拉照样画、值照旧发出去，而引擎根本读不到那串。症状是「换了语种、声音没变、也不报错」。
+//   ⇒ 下拉里能有什么，唯一来源是这台引擎自己声明的取值范围。
+// 名片没声明取值范围时返回 null：调用方回落到平台那份表（GSV 现在就吃这条）。
+// 把回落一起收掉是下一刀的事，那一刀要连 Fields / Compare / 自动语种判定一起动。
+export function languageChoices (engine) {
+  const choices = engine && engine.language && engine.language.choices
+  return Array.isArray(choices) && choices.length ? choices : null
+}
+
+// 语言栏开不开：名片声明了语种落点才开。
+// 后端已经把「language 段」和「老名片只有 maps.text_lang」合成同一个 language 交出来，
+// 所以这里只判这一个键。language 这个键本身不在（后端比前端旧）时退回 mapped_keys，
+// 免得一次前后端版本错位把语言栏整个吃掉：漏一个控件比多一个控件难发现。
+export function hasLanguageBar (engine) {
+  if (!engine) return true
+  if (engine.language === undefined) return hasMappedKey(engine, 'text_lang')
+  return !!engine.language
+}
+
+// 语种下拉的初值。原来的写法是「初值 = 微调源语言对应的选项」，那一句只在
+// 取值范围就是那六个值的时候成立。名片声明了自己的取值范围之后，按音色推出来的那个值
+// 可能根本不在范围里：画出来是一个选不中的空框，发出去是一个引擎不认的串，两处都不报错。
+// 所以顺序是：音色推出来的值（在范围里才算）→ 名片声明的默认值 → 名片声明的第一个取值。
+// 名片没声明取值范围时原样退回音色推的值，行为与这一格出现之前一致。
+export function initialTextLang (engine, voiceLang) {
+  const byVoice = defaultTargetLang(voiceLang)
+  const declared = languageChoices(engine)
+  if (!declared) return byVoice
+  if (declared.some(c => c.value === byVoice)) return byVoice
+  const d = engine.language.default
+  return d === undefined || d === null ? declared[0].value : d
+}
+
+// 语言栏的候选 = 名片声明的取值范围在前，用户在这台引擎上自己打过的附在后面。
+// 为什么要把打过的也列进候选：预设少的引擎上，用户打过一次下次还得重打一遍。
+// 去重按取值，先出现的赢：名片声明过的值不该因为有人打过一次就掉到列表末尾，
+// 那样同一格上「名片说的」和「本地记的」谁说了算就说不清了。
+// 自定义项的显示名就是它自己：打出去的是什么、发出去的就是什么，界面不替引擎改名。
+// base 由调用方给（名片没声明取值范围时那是平台那份表），这一格不掺回落判断。
+export function mergeLangCandidates (base, customs) {
+  const out = []
+  const seen = new Set()
+  const push = (value, label) => {
+    const v = typeof value === 'string' ? value.trim() : value
+    if (typeof v !== 'string' || !v || seen.has(v)) return
+    seen.add(v)
+    out.push({ value: v, label: typeof label === 'string' && label ? label : v })
+  }
+  for (const c of Array.isArray(base) ? base : []) {
+    if (c && typeof c === 'object') push(c.value, c.label)
+    else push(c)
+  }
+  for (const v of Array.isArray(customs) ? customs : []) push(v)
+  return out
+}
+
+// 语言栏当前值的一句话说明，三态。这里只交判据的词，句子由调用方拼：
+//   null          当前值就在名片声明的取值范围里，不用多说
+//   'custom'      名片声明了取值范围，而当前值是打进去的
+//   'undeclared'  这台引擎根本没声明取值范围（老名片只有 maps，或探测没拿到值域）
+// 后两态都要在界面上说出来，而不是静默发出去：语种这一格平台不校验、不翻译，
+// 值认不认由引擎自己决定，而引擎拒绝往往要等到推理那一刻。
+export function languageBarNote (engine, value) {
+  const declared = languageChoices(engine)
+  if (!declared) return 'undeclared'
+  const v = String(value === null || value === undefined ? '' : value).trim()
+  if (!v) return null
+  return declared.some(c => c && c.value === v) ? null : 'custom'
+}
+
+// 读音的三种投递方式，词与顺序都跟后端 lib/engines/profile/pron.js 的 DELIVERY_MODES 对齐。
+// 界面只认这三个词：名片声明哪一种，这一格就长哪一种，平台不替引擎猜。
+export const PRON_MODES = ['overrides', 'inline', 'phonemes']
+
+export const PRON_MODE_LABEL = {
+  overrides: ['带外参数', 'Out-of-band'],
+  inline: ['文本内联', 'Inline'],
+  phonemes: ['音素输入', 'Phonemes'],
+}
+
+// 平台记法词 -> 面板里那句「这一格填什么」。词表来自名片 pron.notation，
+// 不是界面自己按语言编的：界面按语言写死的那份回落表正是这一格要换掉的旧做法。
+export const NOTATION_LABEL = {
+  pinyin: 'pinyin',
+  jyutping: 'jyutping',
+  kana: 'kana',
+  romaji: 'romaji',
+  hangul: 'Hangul reading',
+  arpabet: 'ARPABET (space-separated)',
+  ipa: 'IPA',
+  xsampa: 'X-SAMPA',
+}
+
+// 这台引擎收哪几种投递方式。原样保留名片写的顺序（第一个就是这一格的默认值）。
+//   pron 键不在（后端比前端旧）⇒ 退回 ['overrides']：那是这一格出现之前唯一走得通的路，
+//     一次前后端版本错位不该把读音校对整个吃掉。
+//   pron 是 null（后端答得出「这台没有落点」）⇒ 空排：调用方据此不开这一格，并说明理由。
+export function pronModes (engine) {
+  if (!engine) return ['overrides']
+  if (engine.pron === undefined) return ['overrides']
+  const modes = engine.pron && engine.pron.modes
+  return Array.isArray(modes) ? modes.filter(m => PRON_MODES.includes(m)) : []
+}
+
+// 投递方式这一格开不开：名片声明了至少一种投递方式才开。
+// 和语言栏同一个判据：没落点也画一个下拉，选完发出去就没了、声音照旧，
+// 那是这一格里最贵的一种错。
+export function hasPronBar (engine) {
+  return pronModes(engine).length > 0
+}
+
+// 初值：记住的那个值还在这一排里才用。换引擎之后上一台的方式很可能不在新引擎的声明里，
+// 那不能当成「新引擎也收这种」，回落到名片声明的第一个。
+export function initialPronMode (engine, saved) {
+  const modes = pronModes(engine)
+  if (!modes.length) return undefined
+  if (saved && modes.includes(saved)) return saved
+  return modes[0]
+}
+
+// 读音用什么记法：名片按语言声明的那个词。没声明返回 null，调用方保留自己的回落。
+export function pronNotation (engine, lang) {
+  const table = engine && engine.pron && engine.pron.notation
+  if (!table || typeof table !== 'object') return null
+  const word = table[lang]
+  if (!word) return null
+  return NOTATION_LABEL[word] || word
 }
 
 export function fieldsForTier(engine, tier) {
