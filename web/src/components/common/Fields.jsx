@@ -141,13 +141,14 @@ client.audio.speech.create(
               <li><code>response_format</code>（可选）：默认 <code>wav</code>（无外部依赖）。<code>mp3</code>/<code>opus</code>/<code>aac</code>/<code>flac</code> 需要服务器安装 <code>ffmpeg</code>。</li>
               <li><code>stream</code>（<strong>可选，Aurivox 扩展</strong>）：设 <code>true</code> 分块边合成边返回、首字节更快；<strong>默认不在服务器落盘</strong>，需归档时再加 <code>persist:true</code>（一边回流一边存档）。<strong>流式仅支持 <code>wav</code> / <code>ogg</code></strong>（<code>mp3</code> 等需整段转码，不走流式）。客户端断开连接即中止本次合成。</li>
               <li><code>speed</code>（可选）：语速倍率。</li>
-              <li><code>language</code>（<strong>可选，Aurivox 扩展</strong>）：单次请求指定朗读语言，<strong>优先级最高</strong>。支持 <code>zh</code> / <code>ja</code> / <code>en</code> / <code>auto</code>（裸码 <code>zh</code>/<code>ja</code> 会归一为引擎模式 <code>all_zh</code>/<code>all_ja</code>；也可直接传规范值 <code>all_zh</code>/<code>all_ja</code>/<code>auto_zh_ja_yue</code>，与 recipe 存储一致）；其它值（含暂未维护的 <code>yue</code>/<code>ko</code>）<strong>不报错</strong>，会回落到 <code>auto</code> 并带 <code>X-Language-Warning</code> 提示不支持。OpenAI 官方 SDK 通过 <code>extra_body</code> 传（见下方 Python 示例）。</li>
+              <li><code>language</code>（<strong>可选，Aurivox 扩展</strong>）：单次请求指定朗读语言，<strong>优先级最高</strong>。取值<strong>原样</strong>交下去：平台不做语言写法之间的换算，也不维护「支持哪些取值」的清单，因此 <code>zh</code> 不会被改写为引擎模式 <code>all_zh</code>；某个写法是否被接受，由那台引擎自行判定。OpenAI 官方 SDK 通过 <code>extra_body</code> 传（见下方 Python 示例）。</li>
             </ul>
             <p>
               <strong>语言优先级：请求 <code>language</code> → recipe.language → 资产语言 → auto。</strong>
               OpenAI 本身没有语言字段，故此项为 Aurivox 可选扩展（<strong>不传则行为保持不变</strong>）。
-              响应头始终返回 <code>X-Text-Lang</code>（最终解析结果）；仅当<strong>既没传 <code>language</code>、
-              recipe 也未固定语言</strong>而兜底到 <code>auto</code> 时（或请求了不支持的语言），才带 <code>X-Language-Warning</code>。
+              响应头始终返回 <code>X-Text-Lang</code>（最终解析结果）；只有<strong>既没传 <code>language</code>、
+              recipe 也未固定语言</strong>而兜底到 <code>auto</code> 时才带 <code>X-Language-Warning</code>：
+              该提示只对应「未指定语言」这一种情况，与请求里写的取值无关。
               想要确定性输出，请求里显式带 <code>language</code>，或在 recipe 上设置语言。
             </p>
             <p>
@@ -175,14 +176,15 @@ client.audio.speech.create(
               <li><code>response_format</code> (optional): defaults to <code>wav</code> (no external deps). <code>mp3</code>/<code>opus</code>/<code>aac</code>/<code>flac</code> require <code>ffmpeg</code> on the server.</li>
               <li><code>stream</code> (<strong>optional, Aurivox extension</strong>): set <code>true</code> to stream audio in chunks (faster first byte); <strong>nothing is written on the server by default</strong> — add <code>persist:true</code> to also archive it while streaming. <strong>Streaming supports <code>wav</code> / <code>ogg</code> only</strong> (<code>mp3</code> etc. need whole-clip transcoding). Disconnecting the client aborts the synthesis.</li>
               <li><code>speed</code> (optional): playback speed multiplier.</li>
-              <li><code>language</code> (<strong>optional, Aurivox extension</strong>): pins the reading language for this request at the <strong>highest priority</strong>. Supported: <code>zh</code> / <code>ja</code> / <code>en</code> / <code>auto</code> (bare <code>zh</code>/<code>ja</code> normalise to the engine modes <code>all_zh</code>/<code>all_ja</code>; the canonical <code>all_zh</code>/<code>all_ja</code>/<code>auto_zh_ja_yue</code> forms are accepted too, matching what recipes store); any other value (including the currently-unmaintained <code>yue</code>/<code>ko</code>) is <strong>not an error</strong> — it falls back to <code>auto</code> and sets an <code>X-Language-Warning</code> saying it isn't supported. Pass it via <code>extra_body</code> with the official OpenAI SDK (see the Python sample).</li>
+              <li><code>language</code> (<strong>optional, Aurivox extension</strong>): pins the reading language for this request at the <strong>highest priority</strong>. The value is handed over <strong>as written</strong>: the platform does not translate between language spellings and keeps no list of accepted values — <code>zh</code> is not rewritten into <code>all_zh</code>, and whether an engine accepts a value is decided by that engine. Pass it via <code>extra_body</code> with the official OpenAI SDK (see the Python sample).</li>
             </ul>
             <p>
               <strong>Language priority: request <code>language</code> → recipe.language → asset language → auto.</strong>
               OpenAI has no language field, so this is an optional Aurivox extension — <strong>omit it and behaviour is
               exactly as before</strong>. The response always returns <code>X-Text-Lang</code> (the resolved mode); an
               <code>X-Language-Warning</code> is set only when it bottoms out to <code>auto</code> with <strong>no request
-              <code>language</code> and no recipe/asset language</strong> (or when an unsupported language was requested).
+              <code>language</code> and no recipe/asset language</strong> — it reports that no language was supplied,
+              not that a value was rejected.
               For deterministic output, send <code>language</code> on the request, or set it on the recipe.
             </p>
             <p>
