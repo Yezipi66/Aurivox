@@ -192,6 +192,15 @@ test('框选那一栏不再引用写死的那三个平台词（少了这条：�
   assert.match(PICKER, /groupAssignmentsByLang\(/, '校对区的分组必须跟着候选表，不是跟着平台那三个词')
 })
 
+test('方块角上那个短标记问的是 segmentName，不是族名（少了这条：选了「不指定」再拖，每个字角上印出 NO_SET 那串代码里的名字，界面上别处都写「不指定」）', () => {
+  assert.match(PICKER, /\{explicit && <span[^\n]*\{segmentName\(t, explicit\)\}/,
+    '标记那一格要走界面那两句词')
+  assert.doesNotMatch(PICKER, /hanLangFamily\(explicit\)/,
+    '族名那条路对「不指定」不成立：hanLangFamily 认不出它，会把哨兵原样印出来')
+  // 只有这一格会拿到 NO_SET_LANG 去显示：上表与图例两处早已走 optionName / segmentName。
+  assert.match(PICKER, /function segmentName\(t, lang\) \{\n\s*return lang === NO_SET_LANG \? t\('No Set', '不指定'\)/)
+})
+
 test('每个 hanOverrideDirection 的调用点都把引擎交进去（少了这条：那一点的候选还是平台那份表，换了名片写法的那台在这一页上仍然静默失效）', () => {
   for (const src of CALL_SITES) {
     const calls = src.match(/hanOverrideDirection\([^)]*\)/g) || []

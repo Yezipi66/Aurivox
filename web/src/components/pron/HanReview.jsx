@@ -354,8 +354,9 @@ function HanLangPicker({ text, direction, forced, setForced, readings, setReadin
               style={{ minWidth: 38, fontSize: 'var(--fs-16)', background: visual?.background || 'var(--surface)', border: `2px ${visual?.borderStyle || 'solid'} ${visual?.borderColor || 'var(--border)'}`, color: visual?.color || 'var(--text)', borderRadius: visual?.borderRadius, boxShadow: visual?.boxShadow, clipPath: visual?.clipPath }}
             >
               {/* 方块上的短标记按族取：名片的两种写法（zh 与 all_zh）说的是同一件事，
-                  原样印出来会是 ALL_YUE 这种十来个字母的一串，而完整写法在悬停里。 */}
-              {explicit && <span style={{ fontSize: 'var(--fs-11)', marginRight: 3 }}>{hanLangFamily(explicit).toUpperCase()}</span>}{pos.char}
+                  原样印出来会是 ALL_YUE 这种十来个字母的一串，而完整写法在悬停里。
+                  「不指定」走的不是族那条路：它压根没有语种名，落到族上会印出内部哨兵词。 */}
+              {explicit && <span style={{ fontSize: 'var(--fs-11)', marginRight: 3 }}>{segmentName(t, explicit)}</span>}{pos.char}
             </button>
           )
         })}
