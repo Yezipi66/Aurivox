@@ -16,7 +16,7 @@ const DANGER = Object.freeze({
   INFO: 'info',
 })
 
-// --- 顶层段：17 个。howto 说明这一段整体是干什么的 -------------------
+// --- 顶层段：21 个。howto 说明这一段整体是干什么的 -------------------
 const SECTIONS = Object.freeze([
   { key: 'contract_version', group: 'basics', danger: DANGER.BLOCK,
     howto: '声明这张名片按哪一版契约解析。平台用它决定认哪些字段。' },
@@ -50,6 +50,12 @@ const SECTIONS = Object.freeze([
   { key: 'capabilities', group: 'capabilities', danger: DANGER.INFO,
     howto: '这台引擎支持什么：要不要参考音频、流式、采样率、能否微调。',
     warn: 'requires_reference_audio 只有一个开关 ⇒ 多方法的引擎表达不了「这个方法要、那个不要」。' },
+  { key: 'language', group: 'capabilities', danger: DANGER.BLOCK,
+    howto: '这台引擎按请求可换的语种从哪个键进去、认哪几个值。',
+    warn: 'language.param 与 maps.text_lang 不一致 ⇒ 平台当场抛（语言栏的值只会按 maps.text_lang 发出去）。语种是在开进程那一刻才吃进去的引擎不写这一段：把参数名声明成 phase=load 的参数。' },
+  { key: 'pron', group: 'capabilities', danger: DANGER.SILENT,
+    howto: '这台引擎收读音的投递方式、记法与内联模板。',
+    warn: 'phonemes 改变引擎读的东西：选错不报错而念错，所以它必须由名片声明，不能由界面自己决定。' },
   { key: 'runtime', group: 'runtime', danger: DANGER.BLOCK,
     howto: '怎么把进程拉起来：解释器目录、入口脚本、就绪端点、超时。',
     warn: 'python 填引擎自己的环境目录（如 engines/<id>/.venv），填绝对路径存不了。' },
