@@ -181,7 +181,10 @@ def _seed_torch_cuda(seed):
 # 占位符表故意和 launchPlan.js 的 PLACEHOLDERS 对齐（那边是
 # host/port/root/engine_dir/checkpoints）。这里只认路径那三个：构造一个
 # 模型对象不需要知道自己监听在哪。两边同名同义，别让它们分叉。
-_PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+# 词法也只有一条，跟 JS 侧共用 lib/engines/placeholder.js：成对的花括号都算占位符。
+# 字符集收窄到 [a-z_]+ 时，{model_1}、{s2-pro} 这类名字连匹配都匹配不上，
+# 一个字面量原样传给上游，报的错跟名片毫无关系，正是上面说要治的那一种。
+_PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
 
 
 def _venv_python(venv_dir):
