@@ -378,7 +378,15 @@ function charLang(ch, direction, assignments, index, inferredHan) {
   if (/[\uac00-\ud7a3]/.test(ch)) return 'ko'
   if (/[A-Za-z]/.test(ch)) return 'en'
   if (/[\u3040-\u30ff]/.test(ch)) return 'ja'
-  if (HAN_RE.test(ch)) return inferredHan?.[index] || direction?.base || 'zh'
+  // 没框住的汉字按语言栏那一档取值，不跟随前一段的语种：
+  //   Auto 那一档   取 inferAutoHanLanguages 给的那一个（引擎 Auto 判据的镜像，见 web/src/lib/autoLanguage.js）
+  //   钉成具体写法  整段就是那一档，族取 direction.base（all_ja 读 ja、all_zh 读 zh、all_ko 的汉字仍走 zh）
+  //   停在「不指定」 与钉档同一取值，音色那一族：这一档的显示本次不动
+  // 为什么没有「继承前一个语种」这一条：投递只带框住的位置（buildLangOverrides 产出的 @N 键），
+  // 后端 lib/server/langRuns.js 的 buildLangRuns 只按那些位置折段，没框的位置不发逐段语种，
+  // 那一段的整体语种就是语言栏那一个值。语言栏是 all_ja、正文是纯汉字时引擎收到的就是 all_ja，
+  // 预览从前一段的族起画，两侧说的不是一回事。
+  if (HAN_RE.test(ch)) return direction?.autoMode ? (inferredHan?.[index] || direction.base || 'zh') : (direction?.base || 'zh')
   return null
 }
 
@@ -397,12 +405,45 @@ function segmentName(t, lang) {
   return lang === NO_SET_LANG ? t('No Set', '不指定') : hanLangFamily(lang).toUpperCase()
 }
 
+// 「这一段会发什么」那句话，在「不指定」那一档要换一个说法：这一栏的悬停存在的理由
+// 是把真正发给引擎的那一个写法摊开给人看，而那一档发的不是写法，是「那个键根本不发」。
+// 把哨兵词印成语种写法，等于告诉用户有一个叫 NO_SET 的语种会发出去。
+function runTooltip(t, lang) {
+  if (lang === NO_SET_LANG) return t('This run sends no language key at all', '这一段不发语种那个键')
+  return t(`Sent as: ${lang}`, `这一段的语种写法：${lang}`)
+}
+
+// 自己没有说法的那些位置按哪一族：取语言栏那一档的族（那一段线上发的就是那一个值），
+// 停在「不指定」时那一档的族是音色那一族，与上面 charLang 给没框住的汉字那一个取值同一个，
+// 两处不同源的现形是同一份线上只发一段、界面上却按两种族画出两个框。
+// 引擎连语种落点都没有时 direction 为 null，这时整篇没有任何说法，落回中文那一族。
+function unlabeledFamily(direction) {
+  return direction?.base || 'zh'
+}
+
+// 可并走的那一类字符：空白、标点与那四个音符记号，都要发不出声。
+// 这一条与后端折族那一层的判据同源（lib/server/langRuns.js 的 SILENT_RUN_RE 里那个成员集），
+// 那边按整族判一次、这里按单个位置判，所以两份必须认同一批字符：
+// 数字不在内（要念出来，并进邻族等于替它换了读法），字母、假名与汉字同理，那些自己就有说法。
+const SILENT_CHAR_RE = /[\s\p{P}\u2669-\u266C]/u
+
 function HanFinalPreview({ text, direction, forced }) {
   const { t } = useT(); const assignments = normalizeAssignments(forced, direction, text); const groups=[]
   const inferredHan=direction?.autoMode?inferAutoHanLanguages(text,direction.base,assignments):{}
-  let previous='zh'
-  Array.from(String(text||'')).forEach((ch,index)=>{const detected=charLang(ch,direction,assignments,index,inferredHan);const lang=detected||previous;previous=lang;const last=groups[groups.length-1];if(last&&last.lang===lang)last.text+=ch;else groups.push({lang,text:ch})})
-  return <div style={{borderTop:'1px solid var(--border)',paddingTop:'var(--sp-12)'}}><div style={{fontSize: 'var(--fs-13)',fontWeight:600,marginBottom:'var(--sp-10)'}}>{t('Final preview','最终预览')}</div><div style={{display:'flex',flexWrap:'wrap',gap:'var(--sp-12)'}}>{groups.map((g,i)=><fieldset key={i} title={t(`Sent as: ${g.lang}`, `这一段的语种写法：${g.lang}`)} style={{margin:0,padding:'8px 12px',border:`2px solid ${segColor(g.lang)}`,borderRadius:10}}><legend>{segmentName(t, g.lang)}</legend><span style={{whiteSpace:'pre-wrap'}}>{g.text}</span></fieldset>)}</div></div>
+  // 归属只问「这个位置自己有没有说法」（见 charLang：框住的取那个写法本身、汉字按语言栏那一档、
+  // 假名与拉丁与谚文按脚本），没有说法的那些分两条补：
+  //   语言栏钉成具体档而这个位置要发音（数字）  取语言栏那一档：线上它就在没框的那一段里，带的是语言栏那个写法
+  //   其余（标点与空白，以及 Auto 时的一切）    跟着左邻那一段；开头没有左邻就跟右邻；整篇都没有说法才落到那一档
+  // 这三条与后端折族是同一判据（lib/server/langRuns.js：整族都是可并字符的那些族并掉，
+  // 并给前一族，前面没有族时并给后一族）。少这一层对齐，正文以引号起头而第一个字又框过语种时，
+  // 界面上会多出一个与它线上那一段不同族的框，而那一栏存在的理由正是看得见语种边界在哪。
+  const chars=Array.from(String(text||''))
+  const family=unlabeledFamily(direction)
+  let left=null
+  const filled=chars.map((ch,index)=>{const own=charLang(ch,direction,assignments,index,inferredHan);if(own!=null){left=own;return own}if(!direction?.autoMode&&!SILENT_CHAR_RE.test(ch))return family;return left})
+  const fallback=filled.find(v=>v!=null) ?? family
+  filled.map(v=>v ?? fallback).forEach((lang,index)=>{const last=groups[groups.length-1];if(last&&last.lang===lang)last.text+=chars[index];else groups.push({lang,text:chars[index]})})
+  return <div style={{borderTop:'1px solid var(--border)',paddingTop:'var(--sp-12)'}}><div style={{fontSize: 'var(--fs-13)',fontWeight:600,marginBottom:'var(--sp-10)'}}>{t('Final preview','最终预览')}</div><div style={{display:'flex',flexWrap:'wrap',gap:'var(--sp-12)'}}>{groups.map((g,i)=><fieldset key={i} title={runTooltip(t, g.lang)} style={{margin:0,padding:'8px 12px',border:`2px solid ${segColor(g.lang)}`,borderRadius:10}}><legend>{segmentName(t, g.lang)}</legend><span style={{whiteSpace:'pre-wrap'}}>{g.text}</span></fieldset>)}</div></div>
 }
 
 export { HanReadingReview, HanLangPicker, HanFinalPreview }

@@ -197,8 +197,15 @@ test('方块角上那个短标记问的是 segmentName，不是族名（少了�
     '标记那一格要走界面那两句词')
   assert.doesNotMatch(PICKER, /hanLangFamily\(explicit\)/,
     '族名那条路对「不指定」不成立：hanLangFamily 认不出它，会把哨兵原样印出来')
-  // 只有这一格会拿到 NO_SET_LANG 去显示：上表与图例两处早已走 optionName / segmentName。
+  // 这一格与最终预览那一段的悬停是同一件事的两个出口：图例与上表早已走 optionName / segmentName，
+  // 剩下这两处一处走 segmentName、一处走 runTooltip。
   assert.match(PICKER, /function segmentName\(t, lang\) \{\n\s*return lang === NO_SET_LANG \? t\('No Set', '不指定'\)/)
+})
+
+test('⭐ 最终预览那一段的悬停也不印哨兵词（少了这条：选了「不指定」，那一段的方框悬停写着「这一段的语种写法：NO_SET」，等于告诉用户有一个叫 NO_SET 的语种会发出去，而这一档恰恰是那个键整个不发）', () => {
+  assert.match(PICKER, /title=\{runTooltip\(t, g\.lang\)\}/, '悬停要走那一个按档分流的函数，不能把族名那条路当成唯一的一条')
+  assert.match(PICKER, /function runTooltip\(t, lang\) \{\n\s*if \(lang === NO_SET_LANG\) return t\('This run sends no language key at all', '这一段不发语种那个键'\)/)
+  assert.doesNotMatch(PICKER, /title=\{t\(`Sent as: \$\{g\.lang\}`/, '这一句对钉档与 Auto 成立，对「不指定」不成立：那一段没有语种写法发出去')
 })
 
 test('每个 hanOverrideDirection 的调用点都把引擎交进去（少了这条：那一点的候选还是平台那份表，换了名片写法的那台在这一页上仍然静默失效）', () => {
@@ -216,6 +223,59 @@ test('框选发到读音接口的仍然是族名（少了这条：名片的写�
   assert.match(PICKER, /body: \{ text: item\.char, lang: family, engine_id: engineId \}/,
     '/api/pron/preview 的 lang 是平台内部的记法档位，不是发给引擎的那个语种写法')
   assert.match(PICKER, /item\.lang === NO_SET_LANG/, '停在「不指定」的位置没有语种可问，不许替它猜一个')
+})
+
+//  最终预览里，位置按哪一族显示
+//
+//  下面三条钉的是源码形状，不是渲染结果：`HanFinalPreview` 是 JSX，本机没有 vitest，
+//  跑不起组件。取值的那一半（`hanOverrideDirection` 的 base / autoMode）是纯函数，直接判。
+//  形状之所以值得钉：投递那一侧只带框住的位置（buildLangOverrides 的 @N 键），
+//  后端 lib/server/langRuns.js 的 buildLangRuns 只按那些位置折段，没框的位置不发逐段语种，
+//  那一段的整体语种就是语言栏那一个值。预览里多出一条「继承前一个语种」，那些位置就改由
+//  界面自己那个起值说话：正文以引号或空白起头时，开头那一段固定画成中文。
+
+test('⭐ 语言栏钉成具体语种写法时，没框住的汉字只按那一档的族取值，不去问那份引擎判据的镜像（少了这条：谁把镜像无条件套上，语言栏钉成 all_zh 而正文里有粤字证据时，预览画的是粤语，而线上那一段发的仍是 all_zh）', () => {
+  // 取值的一半是纯函数：钉档时 direction.base 就是那一档的族（all_ko 的汉字仍走中文管线）。
+  for (const [writing, family] of [['all_zh', 'zh'], ['all_yue', 'yue'], ['all_ja', 'ja'], ['all_ko', 'zh']]) {
+    assert.equal(hanOverrideDirection(writing, 'ja', DECLARED)?.base, family, `${writing} 钉的就是 ${family} 那一族`)
+    assert.equal(hanOverrideDirection(writing, 'ja', DECLARED)?.autoMode, false, `${writing} 不是 Auto，逐字判据不该去问镜像`)
+  }
+  // 汉字那一条只有两个去向：Auto 走引擎判据的镜像，其余按语言栏那一档。
+  assert.match(PICKER, /if \(HAN_RE\.test\(ch\)\) return direction\?\.autoMode \? \(inferredHan\?\.\[index\] \|\| direction\.base \|\| 'zh'\) : \(direction\?\.base \|\| 'zh'\)/,
+    '没框住的汉字的归属必须写成这两种情形，别退回到一个族名清单')
+  // 订正一句留在这里：这一版之前汉字那一条取的也是 direction.base（钉档时 inferredHan 是空对象），
+  // 所以这一条钉的是「别把它接回镜像」，不是修一个当时看得见的错表现。看得见的错在下一行那一条。
+  assert.doesNotMatch(PICKER, /previous/, '预览里出现「前一个语种」这一项，没有脚本信号的位置就有了一个界面自己造的起值')
+  assert.doesNotMatch(PICKER, /detected\s*\|\|/, '兜底不许挂在 || 上：|| 会把「这个位置没有脚本信号」与「这一档没有语种可取」当成同一件事')
+})
+
+test('没有脚本信号的位置跟着左邻那一段，开头跟右邻，整篇都没有说法才落到语言栏那一档（少了这条：正文以引号或空格起头而第一个字又框过语种时，界面上多出一个与它线上那一段不同族的框）', () => {
+  // 后端折族那一层把整族都是可并字符的族并掉：并给前一族，前面没有族时并给后一族
+  //（lib/server/langRuns.js）。预览要画同一条边界，就得走同样这三档，所以钉形状也钉这三档。
+  assert.ok(PICKER.includes('const filled=chars.map((ch,index)=>{const own=charLang(ch'),
+    '先逐位取「这个位置自己有没有说法」')
+  assert.match(PICKER, /if\(!direction\?\.autoMode&&!SILENT_CHAR_RE\.test\(ch\)\)return family/,
+    '钉成具体档时，要发音但没有说法的位置（数字）取语言栏那一档：线上它就在没框的那一段里')
+  assert.match(PICKER, /const fallback=filled\.find\(v=>v!=null\) \?\? family/,
+    '开头那一段没有左邻就跟右邻；整篇都没有说法才落到语言栏那一档')
+  assert.match(PICKER, /filled\.map\(v=>v \?\? fallback\)\.forEach/, '补完再分组：开头那几位要与它右边那个字落在同一个框里')
+})
+
+test('⭐ 预览那份「可并走」的字符集与后端折族的判据认同一批字符（少了这条：界面把数字并进邻族，而线上那一段是带着语言栏那个写法单独发出去的数字段，两边说的不是一回事）', () => {
+  // 后端按整族判一次（SILENT_RUN_RE），界面按单个位置判（SILENT_CHAR_RE），成员集必须是同一份。
+  const LANGRUNS = READ('../../../../lib/server/langRuns.js')
+  const back = /\[([^\]]*)\]\+\$\/u/.exec(LANGRUNS)
+  const front = /const SILENT_CHAR_RE = \/\[([^\]]*)\]\/u/.exec(PICKER)
+  assert.ok(back && front, '两份判据的写法一改就要在这里响，别让它们各自认一批字符')
+  assert.equal(front[1], back[1], '成员集要逐字符相同：空白、标点与那四个音符记号，数字不在内')
+})
+
+test('语言栏停在「不指定」时，预览里没框住的位置与没框住的汉字取同一个族（少了这条：这一档线上只发一段、什么语种写法都不带，若汉字按音色那一族而数字与开头的标点按另一个字面，界面上同一份线上的一段就被画成两个框）', () => {
+  const noSet = hanOverrideDirection(NO_SET_LANG, 'ja', DECLARED)
+  assert.equal(noSet.base, 'ja', '这一档的族取音色那一个：上色与族名照它走')
+  assert.equal(noSet.autoMode, false, '这一档不逐字问那份镜像')
+  assert.match(PICKER, /function unlabeledFamily\(direction\) \{\n\s*return direction\?\.base \|\| 'zh'/,
+    '没说法的位置与汉字那一条同一条取值：不同源时同一档里会出两种族')
 })
 
 test('投递用的写法与界面用的族名是分开的两件事（少了这条：为了上色或分组把写法改写一遍，发出去的和用户选的就不是同一个值）', () => {
