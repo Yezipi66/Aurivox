@@ -179,8 +179,9 @@ def _seed_torch_cuda(seed):
 # ⇒ 又是「夹具比现实简单」造成的假绿，和 requires_reference_audio 同一类：
 # 探针里那台假引擎的 init_args 是写死的字面值，不带占位符。
 # 占位符表故意和 launchPlan.js 的 PLACEHOLDERS 对齐（那边是
-# host/port/root/engine_dir/checkpoints）。这里只认路径那三个：构造一个
-# 模型对象不需要知道自己监听在哪。两边同名同义，别让它们分叉。
+# host/port/root/engine_dir/checkpoints，再加上名片声明的 launch 位位名）。这里只认路径
+# 那几个：构造一个模型对象不需要知道自己监听在哪；位名那一份从 runtime.slot_paths 读。
+# 两边同名同义，别让它们分叉。
 # 词法也只有一条，跟 JS 侧共用 lib/engines/placeholder.js：成对的花括号都算占位符。
 # 字符集收窄到 [a-z_]+ 时，{model_1}、{s2-pro} 这类名字连匹配都匹配不上，
 # 一个字面量原样传给上游，报的错跟名片毫无关系，正是上面说要治的那一种。
@@ -256,7 +257,7 @@ def _placeholder_values(profile):
     # 解释器」。名片里写 `runtime.python` 已经有了， 不该逼作者再抄一遍
     # 抄两遍就会有一天只改了其中一遍，而且不报错。
     py = runtime.get("python")
-    return {
+    values = {
         "root": root,
         "engine_dir": engine_dir,
         "engine_python": _venv_python(os.path.abspath(os.path.join(root, py))) if py else None,
@@ -264,6 +265,13 @@ def _placeholder_values(profile):
         # 上游不该关心我们的目录约定。
         "checkpoints": os.path.abspath(os.path.join(root, ckpt)) if ckpt else None,
     }
+    # 每个 launch 位一个占位符，位名 → 那一份路径由启动计划算好写进这份 JSON
+    # （launchPlan.js 的 slot_paths 经 hostProfile.js 落到 runtime.slot_paths）。
+    # 宿主不重算 <底模目录>/<位名> 那条磁盘规则：同一个事实两处写，迟早不一致。
+    for name, slot_path in (runtime.get("slot_paths") or {}).items():
+        if slot_path:
+            values[name] = slot_path
+    return values
 
 
 def _sys_path_dirs(profile):
