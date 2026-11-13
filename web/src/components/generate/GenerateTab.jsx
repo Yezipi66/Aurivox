@@ -17,7 +17,7 @@ import { TARGET_LANG_OPTIONS, normalizeLangFamily, NO_SET_LANG } from '../../lib
 import { outputsError } from '../../lib/apiError'
 import { pickDefaultRef, sameRefPath } from '../../lib/refAudio'
 import { useT } from '../../lib/i18n'
-import { recipeToGenerateParams, weightsToRecipeFields } from '../../lib/recipes'
+import { recipeToGenerateParams, recipeWeightFields } from '../../lib/recipes'
 // fieldLabel / fieldHelp / recipePath 只在 ParamField 里用了，这里不 import。
 import { fieldsForTier, initialParamValues, coerceParamValue, paramsToSend, paramsByPhase, hasMappedKey, hasLanguageBar, isFieldVisible, languageChoices, withNoSetChoice, initialTextLang, mergeLangCandidates, languageBarNote, hasPronBar, pronModes, initialPronMode, PRON_MODE_LABEL, carriedOverSummary } from '../../lib/engines'
 import { useSelectSources } from '../../lib/useSelectSources'
@@ -698,7 +698,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     setError(null)
     // 传引擎 id：配方里每台引擎的参数各有一格，不说是哪台就只能退到
     // 配方自己记的那台（老配方连那个都没有）。
-    handleReload({ params: recipeToGenerateParams(recipe, text, engine?.id || '') })
+    handleReload({ params: recipeToGenerateParams(recipe, text, engine?.id || '', weightSlots) })
     setNotice(`Loaded recipe ${recipe.id}. Review the editor, then press Generate.`)
   }
 
@@ -1006,6 +1006,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
               onClose={() => setShowSaveRecipe(false)}
               source="generate"
               role={selectedVoice}
+              weightSlots={weightSlots}
               defaults={{
                 reference_audio: currentRefAudio,
                 reference_text: currentRefText,
@@ -1032,10 +1033,9 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                     : {},
                   auto_base_lang: textLang === 'auto_zh_ja_yue' ? (selected?.language || lang) : undefined,
                 },
-                // 配方顶层那两个权重字段。配方格式不动 ⇒ 这两个字段只装得下两个位、
-                // 而且名字是第一台引擎的形状。哪个位落进哪个字段的知识收在配方那个文件里一处，
-                // 这里不重复：配方升级时改那一处即可。
-                ...weightsToRecipeFields(weightsToSend(weightSlots, selWeights)),
+                // 每个位钉住的权重，按名片的位名存成一张表。位有几个、叫什么名字
+                // 都由名片说，这里不重复那份知识：存与读都在配方那个文件里一处。
+                ...recipeWeightFields(weightSlots, selWeights),
               }}
               onSaved={(rec) => setError(null)}
             />

@@ -1,5 +1,7 @@
 // 配方与合成页之间的搬运。这个文件唯一的规矩：不认识任何一个引擎参数的名字。
 // 引擎参数整袋搬运、原样交给界面，由界面按当前引擎的 manifest 过滤。
+// 权重同理：位名与参数名的对照在 modelPickers.pure.js 里按名片算，这里只搬运结果。
+import { weightsToSend, launchWeightsToSend } from './modelPickers.pure.js'
 
 export function recipePath(value) {
   if (!value) return ''
@@ -31,46 +33,64 @@ export function recipeParamBag(recipe, engineId = '') {
   return { ...((recipe && recipe.params) || {}), ...box }
 }
 
-// 配方顶层那两个权重字段（gpt_ckpt / sovits_pth）与合成请求里的参数名之间的对照。
-//
-// 这张表是配方格式还没升级留下的账，不是设计：配方顶层只留得下两个权重字段，是照着
-//   第一台引擎的形状定的，第三个位、第四个位无位置放置。
-//
-// 不匹配这张表的位就是无法保存到配方，这时什么都不写。不许硬塞进这两个格子：存的
-//   时候不报错，取出来却发给了另一个参数，声音不对而且查不出来。
-const RECIPE_WEIGHT_FIELDS = { gpt_model: 'gpt_ckpt', sovits_model: 'sovits_pth' }
-
-// 把「这次要发给引擎的权重参数」翻成配方顶层的那两个字段。存不下的位不出现。
-export function weightsToRecipeFields(weightParams) {
+// 读回这张配方每个位钉住的权重，按位名索引，值一律解析成路径字符串。
+// 存量配方只有那两个字段，按名片的位序落到前两位；这是读旧数据，不是兼容开关。
+export function recipeWeightsOf(recipe, slots) {
+  const list = slots || []
   const out = {}
-  for (const [param, field] of Object.entries(RECIPE_WEIGHT_FIELDS)) {
-    const v = weightParams && weightParams[param]
-    out[field] = v == null ? '' : v
+  const table = recipe && recipe.weights
+  const named = !!table && typeof table === 'object' && !Array.isArray(table) && Object.keys(table).length > 0
+  if (named) {
+    for (const s of list) {
+      if (!s || !s.name) continue
+      const p = recipePath(table[s.name])
+      if (p) out[s.name] = p
+    }
+    return out
+  }
+  const legacy = [recipe && recipe.gpt_ckpt, recipe && recipe.sovits_pth]
+  for (let i = 0; i < list.length && i < legacy.length; i++) {
+    const s = list[i]
+    if (!s || !s.name) continue
+    const p = recipePath(legacy[i])
+    if (p) out[s.name] = p
   }
   return out
 }
 
-// 这两个字段在界面上显示成什么。同样是上面那笔账的一部分，名字是第一台引擎的形状，
-// 所以标签也是。
-const RECIPE_WEIGHT_LABELS = { gpt_ckpt: 'GPT', sovits_pth: 'SoVITS' }
-
-// 「保存为配方」的预览里，权重那几行该显示什么。
-//
-// 只列真的存进去了的那些。没存下的位不列：显示成「无」等于对用户说「你没有模型」，
-// 而真实情况是配方格式还装不下这台引擎的模型选择。storable=false ⇒ 一个位都无法保存
-// 到配方，界面应当说明原因而不是显示「无」。
-export function recipeWeightPreview(d) {
-  const rows = []
-  for (const [field, label] of Object.entries(RECIPE_WEIGHT_LABELS)) {
-    const v = d && d[field]
-    if (v) rows.push({ key: field, label, path: v })
+// 存进配方时要送的权重字段。键是位名，空值的位不写。
+// weights 键总是出现（整表替换，与 engine_params 同规矩）。
+export function recipeWeightFields(slots, selection) {
+  const weights = {}
+  for (const s of (slots || [])) {
+    if (!s || !s.name) continue
+    const v = selection && selection[s.name]
+    if (v == null || v === '') continue
+    weights[s.name] = v
   }
-  return { rows, storable: rows.length > 0 }
+  return { weights }
+}
+
+// 「保存为配方」的预览里，权重那几行该显示什么：按名片的位序，只列钉住了的位。
+// 空位不占行：显示成「无」等于对用户说「你没有模型」，而这一位只是没有指定。
+export function recipeWeightPreview(d, slots) {
+  const rows = []
+  const table = (d && d.weights) || {}
+  for (const s of (slots || [])) {
+    if (!s || !s.name) continue
+    const v = table[s.name]
+    if (v) rows.push({ key: s.name, label: s.label || s.name, path: v })
+  }
+  return { rows }
 }
 
 // 配方 → 合成页的一份「重新载入」参数。engineId 传空也能用（退到配方自己记的那台），
-// 只是拿不到跨引擎的格子。
-export function recipeToGenerateParams(recipe, currentText = '', engineId = '') {
+// 只是拿不到跨引擎的格子。slots 是这台引擎名片上的模型位，必传。
+export function recipeToGenerateParams(recipe, currentText = '', engineId = '', slots) {
+  // 位表漏传时每一位的权重都认不回来，而且不报错：界面看着正常，声音回到默认模型。
+  if (!Array.isArray(slots)) {
+    throw new TypeError('recipeToGenerateParams: the engine manifest weight slots are required as the 4th argument')
+  }
   const bag = recipeParamBag(recipe, engineId)
 
   // ① 引擎自己的参数：整袋倒过去，一个名字都不认。
@@ -88,14 +108,17 @@ export function recipeToGenerateParams(recipe, currentText = '', engineId = '') 
   }
 
   // ③ 平台自己的那几样，形状要整（路径要解析、缺省要给空容器）。
+  const sel = recipeWeightsOf(recipe, slots)
   Object.assign(out, {
     voice: (recipe && recipe.role) || '',
     text: currentText,
     ref_audio: recipePath(recipe && recipe.reference_audio),
     reference_text: (recipe && recipe.reference_text) || '',
     text_lang: (recipe && recipe.language) || '',
-    gpt_model: recipePath(recipe && recipe.gpt_ckpt),
-    sovits_model: recipePath(recipe && recipe.sovits_pth),
+    // 每个位按名片说的参数名发；没有参数名的位走平台那个键，
+    // 合成页的 weightsFromParams 两处都读，少一处那一位的选择就回不来。
+    ...weightsToSend(slots, sel),
+    launch_weights: launchWeightsToSend(slots, sel),
     aux_ref_audio_paths: (bag.aux_ref_audio_paths || []).map(recipePath).filter(Boolean),
     pron_overrides: bag.pron_overrides || {},
     lang_overrides: bag.lang_overrides || {},

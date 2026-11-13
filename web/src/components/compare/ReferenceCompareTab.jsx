@@ -18,8 +18,8 @@ import { fieldsForTier, isFieldVisible, initialParamValues, coerceParamValue, pa
 import { ParamField } from '../common/ParamField'
 import { migrateRow } from '../../lib/compareRowMigrate'
 import { useT } from '../../lib/i18n'
-import { recipePath } from '../../lib/recipes'
-import { modelsFromMeta } from '../../lib/modelPickers.pure.js'
+import { recipePath, recipeWeightFields, recipeWeightsOf } from '../../lib/recipes'
+import { modelsFromMeta, slotsOf } from '../../lib/modelPickers.pure.js'
 import { CMP_LANG_OPTIONS, BASE_VOICE_ID } from './compareConstants'
 import { CompareRow } from './CompareRow'
 import { CompareBatchCard } from './CompareBatchCard'
@@ -70,6 +70,8 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
   useEffect(() => () => onActivity?.(null), [])
 
   const selected = voices.find(v => v.id === selectedVoice)
+  // 配方桥这一侧的模型位：存与读都按名片的位名，位有几个由引擎说。
+  const cmpSlots = slotsOf(engine)
   // 行 id 计数器要越过任何已持久化的行，载入的行才不会撞号。
   const nextId = useRef(rows.reduce((m, r) => Math.max(m, r.id || 0), 0) + 1)
 
@@ -92,34 +94,48 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
     // 那正是这份配方回放时面对的正文，也是存下来的 @N 下标要对齐的正文。
     const rText = (row.text && row.text.trim()) ? row.text : defaultText
     const rLangOverrides = buildLangOverrides(rDir, row.hanForced || [], rText)
+    // 引擎自己那一袋参数。配方与请求体用同一份，形状一致才复现得出同一次试听。
+    const engineParams = {
+      // 参数只存当前引擎名片上、且这一行用户明确动过的那些
+      //   （跟请求体走的是同一个 paramsToSend，配方和实际发出去的东西
+      //   形状一致）。硬编码键名的话，换一台引擎存下来的就是一堆
+      //   上游不认的键，存的时候不报错，回放的时候也不报错。
+      ...paramsToSend(engine, row.params, row.touched),
+      // 对比页不逐行暴露的那些字段（advanced 层）回落到共享默认值，
+      // 这样配方仍能复现出同一次试听。
+      //
+      // 凡是在当前引擎名片上的参数（不论 common 还是 advanced 层），
+      //   都按「这行没动过 ⇒ 取共享默认 / 动过 ⇒ 取这一行的」补齐，
+      //   这样配方仍然是「完整合同」（回放得出一模一样的结果），
+      //   而键名一个都不写死。
+      ...(() => {
+        const known = (engine?.param_schema || [])
+        const shared = defaultParams || {}
+        const out = {}
+        for (const f of known) {
+          if (!f || !f.name) continue
+          if (Object.prototype.hasOwnProperty.call(row.params || {}, f.name)) continue  // 上面已写
+          if (Object.prototype.hasOwnProperty.call(shared, f.name)) out[f.name] = shared[f.name]
+        }
+        return out
+      })(),
+    }
+    // 这一行选的两份权重按位名落座。位不存在时不写这个键：计算属性名是 undefined
+    //   会落成一个字面量 "undefined" 键，存进去之后哪一位都读不回来。
+    const sel = {}
+    if (cmpSlots[0]) sel[cmpSlots[0].name] = rm.gptCheckpoint || ''
+    if (cmpSlots[1]) sel[cmpSlots[1].name] = rm.sovitsModel || ''
     setSaveRecipeDefaults({
       reference_audio: row.refAudio || '',
       reference_text: row.promptText || '',
       language: row.textLang || defaultTextLang || rmVoiceLang || 'ja',
+      // 这张配方是给哪台引擎存的，以及那台引擎自己的一袋参数。少了引擎身份，
+      //   后端只能把参数收进 _unassigned 占位格，而配方经 /v1/audio/speech
+      //   分发时直接报「这张配方没说用哪台引擎」。
+      engine_id: engine?.id || '',
+      engine_params: engine?.id ? { [engine.id]: engineParams } : {},
       params: {
-        // 参数只存当前引擎名片上、且这一行用户明确动过的那些
-        //   （跟请求体走的是同一个 paramsToSend，配方和实际发出去的东西
-        //   形状一致）。硬编码键名的话，换一台引擎存下来的就是一堆
-        //   上游不认的键，存的时候不报错，回放的时候也不报错。
-        ...paramsToSend(engine, row.params, row.touched),
-        // 对比页不逐行暴露的那些字段（advanced 层）回落到共享默认值，
-        // 这样配方仍能复现出同一次试听。
-        //
-        // 凡是在当前引擎名片上的参数（不论 common 还是 advanced 层），
-        //   都按「这行没动过 ⇒ 取共享默认 / 动过 ⇒ 取这一行的」补齐，
-        //   这样配方仍然是「完整合同」（回放得出一模一样的结果），
-        //   而键名一个都不写死。
-        ...(() => {
-          const known = (engine?.param_schema || [])
-          const shared = defaultParams || {}
-          const out = {}
-          for (const f of known) {
-            if (!f || !f.name) continue
-            if (Object.prototype.hasOwnProperty.call(row.params || {}, f.name)) continue  // 上面已写
-            if (Object.prototype.hasOwnProperty.call(shared, f.name)) out[f.name] = shared[f.name]
-          }
-          return out
-        })(),
+        ...engineParams,
         // seed 是平台自己的开关，不在任何引擎的 param_schema 上，但配方
         //   必须把它钉住，否则回放不是同一个结果。
         seed: row.seed,
@@ -131,8 +147,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
           ? Object.fromEntries(Object.entries(row.hanReadings).filter(([key]) => (row.hanForced || []).some(x => x && typeof x === 'object' && key === `@${x.index}:${x.char}`)))
           : {},
       },
-      gpt_ckpt: rm.gptCheckpoint || '',
-      sovits_pth: rm.sovitsModel || '',
+      ...recipeWeightFields(cmpSlots, sel),
     })
   }
 
@@ -326,7 +341,9 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
                  touched: Array.from(new Set([...(r.touched || []), ...Object.keys(picked)])) }
       })(),
       seed:p.seed??r.seed,pronOverrides:p.pron_overrides||{},hanForced:parseLangOverrides(p.lang_overrides),hanReadings:p.han_readings||{},result:null,error:null}:r))
-    setRowModels(prev=>({...prev,[row.id]:{voiceId:rec.role||selectedVoice,gptCheckpoint:recipePath(rec.gpt_ckpt),sovitsModel:recipePath(rec.sovits_pth)}}))
+    // 权重按位名读回来，再落到这一行内部那两格（行自己的形状不动）。
+    const rw = recipeWeightsOf(rec, cmpSlots)
+    setRowModels(prev=>({...prev,[row.id]:{voiceId:rec.role||selectedVoice,gptCheckpoint:rw[cmpSlots[0]?.name]||'',sovitsModel:rw[cmpSlots[1]?.name]||''}}))
   }
 
   const generateRow = async (row, batch) => {
@@ -617,6 +634,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
         onClose={() => setSaveRecipeDefaults(null)}
         source="compare"
         role={selectedVoice}
+        weightSlots={cmpSlots}
         defaults={saveRecipeDefaults || {}}
         onSaved={() => setSaveRecipeDefaults(null)}
       />

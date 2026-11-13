@@ -12,12 +12,16 @@ import { useT } from '../../lib/i18n'
 import { usePersistentState } from '../../usePersistentState'
 import { BrokerApiNoteCard, BrokerApiNotePill } from '../common/Fields'
 import { modelCountsByEngine, paramsSummaryOf } from '../../lib/modelPickers.pure.js'
+import { useAssetsWithModels } from '../../lib/models'
 import { RecipeCard } from './RecipeCard'
 import { ContextRow } from './ContextRow'
 
-export function BrokerTab() {
+export function BrokerTab({ engines }) {
   const { t, lang } = useT()
   const [recipes, setRecipes] = useState([])
+  // 模型清单在这一页取一次，往下传给每张卡片。每张卡片各取一次的话，
+  // N 张配方就是 N 个同样的请求。
+  const assets = useAssetsWithModels()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [apiNoteAcked, setApiNoteAcked] = usePersistentState('broker.apiNoteAck', false)
@@ -90,7 +94,7 @@ export function BrokerTab() {
           <div className="section-body">
             <div className="recipe-list">
               {groups[role].map(rec => (
-                <RecipeCard key={rec.id} recipe={rec} endpoint={endpoint} onChanged={load} />
+                <RecipeCard key={rec.id} recipe={rec} endpoint={endpoint} engines={engines} assets={assets} onChanged={load} />
               ))}
             </div>
           </div>

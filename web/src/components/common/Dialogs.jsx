@@ -9,7 +9,7 @@ import { recipeNameError } from '../../lib/recipeName'
 import { TARGET_LANG_OPTIONS, defaultTargetLang } from '../../lib/langOptions'
 import { useT } from '../../lib/i18n'
 import { Select } from './Select'
-import { recipeWeightPreview } from '../../lib/recipes'
+import { recipeWeightFields, recipeWeightPreview } from '../../lib/recipes'
 
 // A recipe's pinned language must be an explicit, conscious choice: the reading
 // of shared Han characters (中日) depends entirely on it. `null` if the value is
@@ -21,7 +21,7 @@ const _canonicalLang = (v) => (TARGET_LANG_OPTIONS.some(o => o.value === v) ? v 
 const _isConcreteLang = (v) =>
   ['all_zh', 'all_ja', 'en', 'all_ko', 'all_yue', 'zh', 'ja', 'ko', 'yue'].includes(String(v || ''))
 
-function SaveRecipeModal({ open, onClose, source, role, defaults, onSaved }) {
+function SaveRecipeModal({ open, onClose, source, role, defaults, weightSlots, onSaved }) {
   const { t } = useT()
   const [name, setName] = useState('')
   const [notes, setNotes] = useState('')
@@ -44,9 +44,9 @@ function SaveRecipeModal({ open, onClose, source, role, defaults, onSaved }) {
 
   const nameErr = name ? recipeNameError(name) : null
   const previewId = role && name.trim() ? `${role}/${name.trim()}` : '—'
-  // 预览里权重那几行。这个对话框不认识任何一个权重字段名，
-  //   哪些字段、显示成什么，全在配方那个文件里一处说了算。
-  const weightPreview = recipeWeightPreview(d)
+  // 预览里权重那几行。这个对话框不认识任何一个位名，
+  //   哪几位、显示成什么，全在配方那个文件里按名片一处说了算。
+  const weightPreview = recipeWeightPreview(d, weightSlots)
 
   const doSave = async (force) => {
     const err = recipeNameError(name)
@@ -66,8 +66,8 @@ function SaveRecipeModal({ open, onClose, source, role, defaults, onSaved }) {
       //    后端只能把参数收进 _unassigned 占位格，下次打开未必认得回来。
       engine_id: d.engine_id || '',
       engine_params: d.engine_params || {},
-      gpt_ckpt: d.gpt_ckpt || '',
-      sovits_pth: d.sovits_pth || '',
+      // 权重按位名整表存。这个对话框不认识位名，位表由调用方从名片取来。
+      ...recipeWeightFields(weightSlots, d.weights || {}),
       meta: { source: source || 'generate', notes: notes.trim() },
       force: !!force,
     }
@@ -96,16 +96,17 @@ function SaveRecipeModal({ open, onClose, source, role, defaults, onSaved }) {
             <div><span className="rp-k">Voice</span><span className="rp-v">{role || '—'}</span></div>
             <div><span className="rp-k">OpenAI voice</span><code className="rp-code">{previewId}</code></div>
             <div><span className="rp-k">Reference</span><span className="rp-v" title={d.reference_audio}>{basename(d.reference_audio)}</span></div>
-            {/* 模型行按这台引擎能存进配方的模型逐行列出，不写死行名。配方格式装不下这台
-                引擎的模型选择时（storable 为 false）说出原因，不显示「（无）」让人以为没有模型。 */}
+            {/* 模型行按这台引擎名片上的模型位逐行列出，位名与标签都不写死。
+                没钉住的位不占行：显示成「（无）」等于说用户没有模型，而这一位只是没有指定。 */}
             {weightPreview.rows.map(r => (
               <div key={r.key}><span className="rp-k">{r.label}</span>
                 <span className="rp-v" title={r.path}>{basename(r.path)}</span></div>
             ))}
-            {!weightPreview.storable && (
+            {/* 有位可钉却一位都没钉时说一句。一行都不画会让用户以为模型已经存进去了，
+                而这张配方回放时用的是引擎当时装着的那一份。 */}
+            {weightPreview.rows.length === 0 && (weightSlots || []).length > 0 && (
               <div><span className="rp-k">{t('Model', '模型')}</span>
-                <span className="rp-v">{t('not stored in this recipe yet',
-                  '暂时无法写入配方')}</span></div>
+                <span className="rp-v">{t('No model slot is pinned', '没有钉住任何模型位')}</span></div>
             )}
           </div>
           <div className="field">

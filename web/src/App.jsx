@@ -357,7 +357,7 @@ function AppShell() {
             <EnginesTab engines={engines} engineErrors={engineErrors} occupancy={occupancy} onChanged={refreshEngines} />
           )}
           {page === 'broker' && (
-            <BrokerTab />
+            <BrokerTab engines={engines} />
           )}
           {page === 'flow' && (flowReady
             ? <FlowCanvasTab />

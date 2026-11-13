@@ -1,6 +1,7 @@
 // Broker 页的一张配方卡片：展示配方自身的键（参考音频、语言、参数、来源），
 // 并给出可直接复制的调用示例、语言内联保存与删除入口。
-// 凭据是配方自己带的字段：参数摘要按配方里的键渲染，不按引擎身份过滤（配方不带 engine_id）。
+// 引擎身份是配方自己记的 engine_id，名片从上层传下来的已装引擎列表里取；
+// 模型位与参数顺序都按名片渲染，取不到名片时只渲染配方里真有的键。
 // 边界：只改配方顶层字段，权重文件由 RecipeModelRebind 负责。
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
@@ -13,18 +14,21 @@ import { usePreviewMode } from '../../lib/previewMode'
 import { useT } from '../../lib/i18n'
 import { usePersistentState } from '../../usePersistentState'
 import { BrokerApiNoteCard, BrokerApiNotePill } from '../common/Fields'
-import { modelCountsByEngine, paramsSummaryOf } from '../../lib/modelPickers.pure.js'
+import { modelCountsByEngine, paramsSummaryOf, slotsOf } from '../../lib/modelPickers.pure.js'
+import { recipeParamBag, recipeWeightsOf } from '../../lib/recipes'
 import { RecipeModelRebind } from './RecipeModelRebind'
 
-export function RecipeCard({ recipe, endpoint, onChanged }) {
+export function RecipeCard({ recipe, endpoint, engines, assets, onChanged }) {
   const { t } = useT()
-  // 参数摘要：按这个配方自己带的键渲染，键的顺序尽量按当前引擎的
-  //   param_schema 走（paramsSummaryOf）。键名一个都不写死。
-  //   配方没有 engine_id（配方格式不动），所以不按引擎身份过滤，
-  //   参数就在配方里，显示配方里有的，不编配方里没有的。这比「猜它是哪台
-  //   引擎然后只显示那几个键」更不容易错。
+  // 这张配方属于哪台引擎，由配方自己说；名片在已装引擎列表里找。
+  // 找不到就是 null（引擎已卸载，或名片解析失败），此时不编一个引擎出来。
+  const engine = (engines || []).find(e => e && e.id === recipe.engine_id) || null
+  const slots = useMemo(() => slotsOf(engine), [engine])
+  const weights = useMemo(() => recipeWeightsOf(recipe, slots), [recipe, slots])
+  // 参数摘要：按这台引擎名片上的 param_schema 顺序渲染引擎自己那一格，
+  //   键名一个都不写死。名片取不到时 paramsSummaryOf 退到「配方里有什么就显示什么」。
   const { short: paramSummary, full: paramSummaryFull } =
-    useMemo(() => paramsSummaryOf(recipe.params, null), [recipe.params])
+    useMemo(() => paramsSummaryOf(recipeParamBag(recipe, engine?.id || ''), engine), [recipe, engine])
   const [copied, setCopied] = useState(false)
   const [confirmDel, setConfirmDel] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -105,8 +109,24 @@ export function RecipeCard({ recipe, endpoint, onChanged }) {
               {langMsg && <span style={{ fontSize: 'var(--fs-11)', color: 'var(--muted)' }}>{langMsg}</span>}
             </span>
           </div>
-          <div><span className="rc-k">{t('Model slot 1', '模型位 1')}</span><span className="rc-v" title={recipe.gpt_ckpt}>{recipe.gpt_ckpt ? basename(recipe.gpt_ckpt) : t('(none)', '（无）')}</span></div>
-          <div><span className="rc-k">{t('Model slot 2', '模型位 2')}</span><span className="rc-v" title={recipe.sovits_pth}>{recipe.sovits_pth ? basename(recipe.sovits_pth) : t('(none)', '（无）')}</span></div>
+          {/* 模型位一行一个，位名与标签都来自这台引擎的名片。
+              名片取不到（引擎未装）或它没声明模型位时一行都不画：
+              编出「模型位 1 / 2」等于告诉用户这台引擎的形状是那两个格子。 */}
+          {slots.map(s => {
+            const p = weights[s.name] || ''
+            return (
+              <div key={s.name}><span className="rc-k">{s.label || s.name}</span>
+                <span className="rc-v" title={p}>{p ? basename(p) : t('(none)', '（无）')}</span></div>
+            )
+          })}
+          {/* 一位都列不出来时留一行说明。存量配方多数没记 engine_id，一行都不画
+              等于把「这张配方钉了哪份权重」从卡片上抹掉，而卡片是默认视图，
+              用户不会先去点开更换模型。具体原因与恢复办法在那个面板里说。 */}
+          {slots.length === 0 && (
+            <div><span className="rc-k">{t('Model', '模型')}</span>
+              <span className="rc-v">{t('Model slots cannot be listed. Open "Change models" for the reason.',
+                '列不出模型位，原因见「更换模型」。')}</span></div>
+          )}
           {/* 参数按当前引擎名片上的 param_schema 渲染：有什么显示什么，
               一个都没有就老实说「没有参数」。
               不写死键名的话，一台别的引擎的配方在 Broker 里显示的是
@@ -132,7 +152,7 @@ export function RecipeCard({ recipe, endpoint, onChanged }) {
             ? <pre className="rc-cmd-body">{cmd}</pre>
             : <pre className="rc-cmd-body" title="Click the title to expand" style={{ whiteSpace: 'pre', overflowX: 'auto' }}>{cmdOneLine}</pre>}
         </div>
-        <RecipeModelRebind recipe={recipe} onSaved={() => onChanged && onChanged()} />
+        <RecipeModelRebind recipe={recipe} engine={engine} assets={assets} onSaved={() => onChanged && onChanged()} />
         {confirmDel && (
           // 红色：删除不可撤回。
           <div className="msg msg-danger">
