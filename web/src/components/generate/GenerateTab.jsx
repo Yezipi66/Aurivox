@@ -10,9 +10,9 @@ import { ConfirmDialog, SaveRecipeModal } from '../common/Dialogs'
 import { IconRerun, IconTrash } from '../common/Icons'
 import { useAssetsWithModels } from '../../lib/models'
 // 模型下拉的算法都在 modelPickers.pure.js：这个组件只管画。
-import { slotsOf, candidatesForSlot, flattenGroups, itemLabel,
+import { slotsOf, candidatesForSlot, flattenGroups,
          reconcileSelection, weightsToSend, launchWeightsToSend, weightsFromParams,
-         slotsNeedingRelaunch, voicesForEngine, modelNotesFor } from '../../lib/modelPickers.pure.js'
+         slotsNeedingRelaunch, slotSummaryLabel, modelNotesFor } from '../../lib/modelPickers.pure.js'
 import { TARGET_LANG_OPTIONS, normalizeLangFamily, NO_SET_LANG } from '../../lib/langOptions'
 import { outputsError } from '../../lib/apiError'
 import { pickDefaultRef, sameRefPath } from '../../lib/refAudio'
@@ -175,10 +175,9 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   }, [engine?.id])
 
   // 模型选择。
-  // 下拉有几个，是这台引擎的名片说的；每个下拉里装什么，是
-  // 「这台引擎的底模 ∪ 当前角色下这台引擎的模型」这个二维筛选说的。
-  // 候选只在当前角色里挑：挑别人的权重会把参考音频一起带走，用户看不见也管不着。
-  // 要用别人的模型，就切到那个角色去。
+  // 下拉有几个，是这台引擎的名片说的；每个下拉里装什么是
+  // 这台引擎在这个模型位上跨全部角色的模型，加上底模，底模那一组排在最前。
+  // 参考音频由音色下拉单独决定，与每个位的权重来自哪份资产无关。
   const assetsWithModels = useAssetsWithModels()
   // 这台引擎有几个模型位（名片说的）。名片没写 = 一个下拉都不长，不是两个。
   const weightSlots = useMemo(() => slotsOf(engine), [engine])
@@ -188,24 +187,18 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   const groupsBySlot = useMemo(() => {
     const out = {}
     for (const s of weightSlots) {
-      out[s.name] = candidatesForSlot(assetsWithModels, engine?.id, s.name, selectedVoice)
+      out[s.name] = candidatesForSlot(assetsWithModels, engine?.id, s.name)
     }
     return out
-  }, [weightSlots, assetsWithModels, engine, selectedVoice])
-  // 音色下拉里该出现谁：底模 ∪「在这台引擎下每个位都有自己模型」的角色。
-  // 只筛下拉，不筛 voices 本身，底下那个「使用其他音色的参考音频」要能挑到所有角色。
-  // 筛掉一个角色的意思是「这台引擎没有它的模型」，不是「这个角色不存在」。
-  const voiceOptions = useMemo(
-    () => voicesForEngine(voices, assetsWithModels, engine?.id, weightSlots),
-    [voices, assetsWithModels, engine, weightSlots])
+  }, [weightSlots, assetsWithModels, engine])
 
-  // 换引擎之后，上一台引擎选中的角色可能已经不在下拉里了。不收拾的话下拉会显示成空白，
+  // 选中的角色可能根本不在清单里（资产被删了，或清单还在加载）。不收拾的话下拉会显示成空白，
   // 而 selectedVoice 还是老值，看着没选，一按生成却按老角色发出去。回落到第一条。
   useEffect(() => {
-    if (!voiceOptions.length) return
-    if (voiceOptions.some(v => v.id === selectedVoice)) return
-    setSelectedVoice(voiceOptions[0].id)
-  }, [voiceOptions, selectedVoice, setSelectedVoice])
+    if (!voices.length) return
+    if (voices.some(v => v.id === selectedVoice)) return
+    setSelectedVoice(voices[0].id)
+  }, [voices, selectedVoice, setSelectedVoice])
 
   // 每个位当前选中的路径：{ 位名: 路径 }
   const [selWeights, setSelWeights] = useState({})
@@ -235,7 +228,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     return [...new Set(all)]
   }, [assetsWithModels])
 
-  // 参考音频跟着当前角色走：候选里根本不会出现别人的模型。
+  // 参考音频由音色下拉决定，与每个位的权重来自哪份资产无关。
   const refVoiceId = selectedVoice
 
   // `select + source` 那种格子的候选表（voices / weights / audio）。
@@ -257,7 +250,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   }), [weightSlots, groupsBySlot, selWeights])
   const modelSummary = selected ? [
     selected.display_name || selected.id,
-    ...selectedItems.map(it => it ? itemLabel(it) : null),
+    ...weightSlots.map((s, i) => slotSummaryLabel(groupsBySlot[s.name], selectedItems[i], selectedVoice) || null),
   ].filter(Boolean).join('  /  ') : ''
   // 后端对这个角色 × 这台引擎有没有话要说（放错了一层、目录名不是权重位名、
   // 有文件没被列进来等等）。前端不判断、不拼话，整句是后端生成的。
@@ -351,6 +344,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   }, [refVoiceId])
 
   // 把每个位的选择跟候选对齐：还有效的留住，失效的换成默认或第一条。
+  // 默认从当前角色自己那一组里取：底模排在最前且带着 default 标记，不这样每个角色都会先选到底模。
   // 候选还没到齐（异步）时不动：否则清单从空变满的那一瞬间会把刚恢复的选择弹回第一条。
   // 失效的必须换掉，换了引擎之后留着上一台的路径，等于把别人的权重发出去。
   useEffect(() => {
@@ -358,11 +352,11 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     const ready = weightSlots.every(s => (groupsBySlot[s.name] || []).length > 0)
     if (!ready) return
     setSelWeights(prev => {
-      const next = reconcileSelection(weightSlots, groupsBySlot, prev)
+      const next = reconcileSelection(weightSlots, groupsBySlot, prev, selectedVoice)
       const same = weightSlots.every(s => next[s.name] === prev[s.name])
       return same ? prev : next
     })
-  }, [weightSlots, groupsBySlot])
+  }, [weightSlots, groupsBySlot, selectedVoice])
 
   // 记住当前 引擎 × 角色 的选择。只在每个选择都还在候选里时才写入，
   // 避免切换的一瞬间把上一套的路径落到新的名下。
@@ -386,7 +380,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     })
   }, [selectedVoice, engine && engine.id, weightSlots, selWeights, groupsBySlot])
 
-  // 语言跟着当前角色：模型必属当前角色，refVoiceId 恒等于 selectedVoice。
+  // 语言与参考音频跟着音色下拉走；权重可以来自别的角色，不会把语言一起带走。
   // 换引擎也要重问一次：上一台选中的值不在这一台声明的取值范围里时，它是个选不中的空框。
   useEffect(() => {
     const v = voices.find(x => x.id === selectedVoice)
@@ -780,7 +774,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
             <ModelPickRow
               selectedVoice={selectedVoice}
               onSelectVoice={setSelectedVoice}
-              voiceOptions={voiceOptions}
+              voiceOptions={voices}
               weightSlots={weightSlots}
               groupsBySlot={groupsBySlot}
               selWeights={selWeights}
@@ -1088,7 +1082,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
 
       {/* 右侧栏：音色信息。 */}
       <div className="workspace-right">
-        {selected && <VoiceSidebar voice={selected} refVoiceId={refVoiceId} voices={voices} validation={validation} onVoiceUpdate={onVoiceUpdate} selectedRefAudio={selectedRefAudio} selectedRefText={selectedRefText} selectedPromptLang={selectedPromptLang} onSelectRef={onSelectRef} refTextOverride={refTextOverride} onRefTextOverride={setRefTextOverride} />}
+        {selected && <VoiceSidebar voice={selected} voices={voices} validation={validation} onVoiceUpdate={onVoiceUpdate} selectedRefAudio={selectedRefAudio} selectedRefText={selectedRefText} selectedPromptLang={selectedPromptLang} onSelectRef={onSelectRef} refTextOverride={refTextOverride} onRefTextOverride={setRefTextOverride} />}
       </div>
     </div>
   )

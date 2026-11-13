@@ -34,7 +34,9 @@ export function ModelPickRow({
           </div>
           {/* 下拉的数量与内容由这台引擎的名片决定，本文件不写具体引擎名。
               名片没写模型位就不长下拉（不是长两个）。
-              每个下拉按角色分组，底模那一组排在最前。 */}
+              每个下拉按角色分组，底模那一组排在最前；分组跨全部角色加上底模，
+              所以「一个位的权重来自 A 角色、另一个位来自 B 角色」直接在两个下拉里
+              各挑一份即可，不需要另外的跨角色选择器。 */}
           {weightSlots.map(s => {
             const groups = groupsBySlot[s.name] || []
             if (!groups.length) return null

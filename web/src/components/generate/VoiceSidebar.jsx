@@ -1,5 +1,5 @@
 // 生成页的音色侧栏：列出参考音频（切片与原始音频）、显示当前参考与时长警告、编辑参考转写文本。
-// 参考音频取自音色（SoVITS）那一侧；用户手动选定的参考与转写文本只对本次生成有效。
+// 参考音频取自当前选中的音色；用户手动选定的参考与转写文本只对本次生成有效。
 import { useState, useEffect } from 'react'
 import { useT } from '../../lib/i18n'
 import { API_BASE, api } from '../../lib/api'
@@ -9,12 +9,9 @@ import { statusBadge } from '../common/StatusBadge'
 import { AudioPlayer } from '../common/Player'
 import { CrossRefPicker, CustomRefPicker, refMatches } from '../common/RefPickers'
 
-function VoiceSidebar({ voice, refVoiceId, voices, validation, onVoiceUpdate, selectedRefAudio, selectedRefText, selectedPromptLang, onSelectRef, refTextOverride, onRefTextOverride }) {
+function VoiceSidebar({ voice, voices, validation, onVoiceUpdate, selectedRefAudio, selectedRefText, selectedPromptLang, onSelectRef, refTextOverride, onRefTextOverride }) {
   const { t } = useT()
-  // 参考音频取自音色（SoVITS）那一侧；除非 SoVITS 模型来自另一份资产，否则它就是当前音色。
-  const rvid = refVoiceId || voice.id
-  const refVoice = voices.find(v => v.id === rvid)
-  const mixedRef = rvid !== voice.id
+  const rvid = voice.id
   const [segments, setSegments] = useState(null)
   const [rawRefs, setRawRefs] = useState(null)
   const [segLoading, setSegLoading] = useState(false)
@@ -89,13 +86,6 @@ function VoiceSidebar({ voice, refVoiceId, voices, validation, onVoiceUpdate, se
           <label className="field-label">Language</label>
           <div style={{ fontSize: 'var(--fs-13)' }}>{voice.language || '?'}</div>
         </div>
-
-        {mixedRef && (
-          <div className="field-hint" style={{ color: 'var(--warning)', marginBottom: 'var(--sp-6)' }}>
-            {t(`Reference audio is sourced from the SoVITS voice “${refVoice?.display_name || rvid}” (timbre side).`,
-               `参考音频取自 SoVITS 音色「${refVoice?.display_name || rvid}」（音色侧）。`)}
-          </div>
-        )}
 
         {/* 参考音频选择器：切片（默认）与原始音频分两个页签，避免挤在一处 */}
         <div className="field">
