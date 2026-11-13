@@ -94,8 +94,14 @@ function diagnose (rawManifest) {
   try {
     const { normalizeWeightSlots } = require(path.join(REPO_ROOT, 'lib', 'assets', 'modelLayout.js'))
     const { checkSlotSwitching, checkSlotParams } = require(path.join(REPO_ROOT, 'lib', 'engines', 'profile', 'maps.js'))
+    const { resolveBaseUrl, inferTransport } = require(path.join(REPO_ROOT, 'lib', 'engines', 'profile.js'))
     const slots = normalizeWeightSlots(manifest.weights)
-    checkSlotSwitching(manifest, slots)
+    // 声明了 switch 的位还要判「这台引擎有没有地址可发」，判据必须与平台解析时同一份：
+    // 地址由名片的 default_base_url / base_url_env 解析，transport 由 runtime 推。
+    // 少传这两个参数，base_url 会是 undefined，于是每张声明了 switch 的名片都被判成
+    // 「没有监听地址」，而平台那边读得进去：校验层比平台更严，界面拦住一张本来能用的名片。
+    const baseInfo = resolveBaseUrl(manifest, process.env)
+    checkSlotSwitching(manifest, slots, inferTransport(manifest, baseInfo), baseInfo.base_url)
     checkSlotParams(manifest, slots)
   } catch (e) {
     const at = locate(e.key, manifest)
