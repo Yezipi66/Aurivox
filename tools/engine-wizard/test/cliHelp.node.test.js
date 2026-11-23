@@ -10,6 +10,7 @@ const test = require('node:test')
 const assert = require('node:assert')
 const fs = require('node:fs')
 const path = require('node:path')
+const os = require('node:os')
 
 const {
   collectCliHelp, runExtractor, findCliFiles, exactMatchFor, organizeDraft, destFor,
@@ -325,7 +326,7 @@ test('findCliFiles 在真目录里找得到 CLI 源码', () => {
 test('parser 写在文件后半段（4KB 之后）的 CLI 也找得到，提取器也认（[实测] VoxCPM 的 cli.py）', () => {
   // 只读文件头 4KB 时，这种 CLI 被漏掉，扫到的只剩 scripts/ 下的测试脚本。
   //   JS 的 findCliFiles 与 Python 提取器各有一份发现逻辑，两边都要认。
-  const dir = fs.mkdtempSync(path.join(ROOT, '.clihelp-late-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clihelp-late-'))
   try {
     fs.mkdirSync(path.join(dir, 'src', 'pkg'), { recursive: true })
     const filler = Array.from({ length: 400 }, (_, i) => `# line ${i} ${'x'.repeat(40)}`).join('\n')
@@ -361,7 +362,7 @@ test('没有 CLI 的目录，ok:true + 空 flags + note（抓不到是一个答�
   // 找一个真没有 argparse CLI 的目录。不用 core/ 自己：
   //   里面躺着一个 cli_help_extract.py，它自己就在用 add_argument（探测用），
   //   拿它当「没有 CLI」的样本会假红。
-  const emptyDir = fs.mkdtempSync(path.join(ROOT, '.clihelp-empty-'))
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clihelp-empty-'))
   try {
     fs.writeFileSync(path.join(emptyDir, 'not_a_cli.py'),
       'def hello():\n    return 1\n', 'utf8')
