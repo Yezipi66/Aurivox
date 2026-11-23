@@ -107,6 +107,14 @@ test('路径被环境变量顶掉时，标题要说是谁顶的', () => {
   assert.ok(b.title.includes('/somewhere/else'))
 })
 
+test('路径来自下载记录（snapshot）时，标题说下载记录，不说成环境变量', () => {
+  const b = checkpointBadge({
+    checkpoints: { declared: true, ready: true, abs_path: '/r/engines/e/checkpoints', path_source: 'snapshot', missing: [] },
+  })
+  assert.ok(b.title.includes('下载记录'), `标题要说明来自下载记录：${b.title}`)
+  assert.ok(!b.title.includes('环境变量'), `快照不是环境变量，不能这么写：${b.title}`)
+})
+
 test('英文界面下徽章说英文', () => {
   const b = checkpointBadge({
     checkpoints: { declared: true, ready: true, abs_path: '/r/x', path_source: 'manifest', missing: [] },

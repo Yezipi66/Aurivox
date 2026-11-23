@@ -260,8 +260,12 @@ export function checkpointBadge(engine, lang = 'zh') {
   }
 
   lines.push((zh ? '底模目录：' : 'Checkpoints: ') + c.abs_path)
-  if (c.path_source && c.path_source !== 'manifest') {
-    lines.push((zh ? '（来自环境变量 ' : '(from env ') + c.path_source.replace(/^env:/, '') + '）')
+  // 来源说明只认两种：环境变量顶掉时点名变量；来自下载记录时说明一句。
+  //   名片声明的路径不再额外说明（路径本身就是名片写的）；其它值也不编话。
+  if (typeof c.path_source === 'string' && c.path_source.startsWith('env:')) {
+    lines.push((zh ? '（来自环境变量 ' : '(from env ') + c.path_source.slice(4) + '）')
+  } else if (c.path_source === 'snapshot') {
+    lines.push(zh ? '（来自下载记录）' : '(from the download record)')
   }
   if (c.reason) lines.push(c.reason)
   if (c.ready !== true && c.hint) lines.push('', c.hint)
