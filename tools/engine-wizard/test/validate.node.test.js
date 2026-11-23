@@ -17,6 +17,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 
 const { diagnose, summarize } = require('../core/validate.js')
+const { fromV011 } = require('../../../lib/engines/contract')
 const { SECTIONS, PARAM_FIELDS, SECTIONS_BY_KEY } = require('../core/fieldmeta')
 
 // 引擎目录指向「真名片 + 夹具」的合并目录：形状各异的引擎在盘上的存在与否随机器而变，
@@ -181,9 +182,15 @@ test('危险字段必须写了 warn（静默失效那一类要提醒）', () => 
       `${k} 是静默失效高危段，却没写 warn`)
   }
 })
-test('模型来源的命令没有落点：第 4 步就报出来，不等平台拒收', () => {
+// 第一张真名片可能是三节结构：直接改顶层会被投影丢掉（models / weights 属于 registration），
+//   断言就落不到被检查的那份对象上。先投影成扁平视图再改，判据才真的生效。
+const firstManifest = () => {
   const first = listEngines()[0]
-  const manifest = JSON.parse(fs.readFileSync(path.join(first.dir, 'manifest.json'), 'utf-8'))
+  return fromV011(JSON.parse(fs.readFileSync(path.join(first.dir, 'manifest.json'), 'utf-8')))
+}
+
+test('模型来源的命令没有落点：第 4 步就报出来，不等平台拒收', () => {
+  const manifest = firstManifest()
   manifest.models = { source: { command: ['hf', 'download', 'org/repo'] } }
   const errs = diagnose(manifest).filter((d) => d.level === 'error')
   assert.ok(errs.some((e) => /没有指出模型下到哪里/.test(e.message)),
@@ -192,16 +199,14 @@ test('模型来源的命令没有落点：第 4 步就报出来，不等平台�
 })
 
 test('模型来源的相对落点是合法的，不该报错', () => {
-  const first = listEngines()[0]
-  const manifest = JSON.parse(fs.readFileSync(path.join(first.dir, 'manifest.json'), 'utf-8'))
+  const manifest = firstManifest()
   manifest.models = { source: { command: ['hf', 'download', 'org/repo', '--local-dir', 'checkpoints/x'] } }
   const errs = diagnose(manifest).filter((d) => d.level === 'error' && /模型|落点/.test(d.message))
   assert.deepStrictEqual(errs, [])
 })
 
 test('权重位的形态写了不认识的值：第 4 步就报出来', () => {
-  const first = listEngines()[0]
-  const manifest = JSON.parse(fs.readFileSync(path.join(first.dir, 'manifest.json'), 'utf-8'))
+  const manifest = firstManifest()
   manifest.weights = [{ name: 'model', kind: 'files', applies_at: 'launch' }]
   const errs = diagnose(manifest).filter((d) => d.level === 'error')
   assert.ok(errs.some((e) => /kind/.test(e.message)), 'kind 的取值要当场校验')
