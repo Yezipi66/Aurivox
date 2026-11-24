@@ -1508,12 +1508,12 @@ function downloadCmdArgv (entry, root, id) {
     }
     return null
   }
-  // 落点 = 权重目录解析值（名片 > 第 3 步快照 > 默认）：命令与界面、第 4 步声明
-  //   同一个值，不再用上游写的 local_dir（那个目录名只在示例里）。
-  const { weightsDirFor, toEngineRel } = require('./checkpointsPath')
+  // 落点 = 权重目录解析值（下载记录 > 名片遗留 > 约定）：命令与界面同一个值，
+  //   不再用上游写的 local_dir（那个目录名只在示例里）。
+  const { weightsLocationFor, toEngineRel } = require('./checkpointsPath')
   let man = null
   try { man = JSON.parse(fs.readFileSync(path.join(root, 'engines', id, 'manifest.json'), 'utf8')) } catch { /* 无名片 */ }
-  const rel = weightsDirFor(root, id, man) || path.join('engines', id, 'checkpoints')
+  const rel = (weightsLocationFor(root, id, man) || {}).path || path.join('engines', id, 'checkpoints')
   const engineRel = toEngineRel(rel, id)
   // 名片的落点可能不在引擎目录下（如 models/tts/<id>）：那种情况命令用绝对路径，
   //   写成相对引擎目录会落到别处。
@@ -1656,8 +1656,8 @@ function buildEngineDownloadEntries (root, id) {
 }
 
 function expandEngineArgv (argv, root, id, dir, manifest) {
-  const { weightsDirFor } = require('./checkpointsPath')
-  const rel = weightsDirFor(root, id, manifest) || path.join('engines', id, 'checkpoints')
+  const { weightsLocationFor } = require('./checkpointsPath')
+  const rel = (weightsLocationFor(root, id, manifest) || {}).path || path.join('engines', id, 'checkpoints')
   const venvPython = process.platform === 'win32'
     ? path.join(dir, '.venv', 'Scripts', 'python.exe')
     : path.join(dir, '.venv', 'bin', 'python')
@@ -1706,14 +1706,14 @@ function handleDownloadEntries (req, res) {
 }
 
 // GET /wizard/download-dir?id=        第 3 步「存放位置」：解析值（引擎内相对）
-// POST /wizard/download-dir {id, dir} 写第 3 步快照 engines/<id>/wizard.json
-//   快照与第 4 步的 registration.runtime.checkpoints 是同一件事的两种状态，
-//   由 weightsDirFor 一条链取值（名片 > 快照 > 默认），顺序无关。
+// POST /wizard/download-dir {id, dir} 写下载记录 engines/<id>/wizard.json（来源 manual）
+//   链序（下载记录 > 名片遗留 > 约定）只有一份实现：lib/engines/checkpoints.js 的
+//   resolveWeightsLocation，这里经 checkpointsPath 转调。
 function handleDownloadDir (req, res) {
   if (!req.url || !req.url.startsWith('/wizard/download-dir')) return false
   const url = new URL(req.url, 'http://x')
   const qid = url.searchParams.get('id') || ''
-  const { weightsDirFor, safeEngineRel } = require('./checkpointsPath')
+  const { weightsLocationFor, safeEngineRel } = require('./checkpointsPath')
   const rootOf = (u) => u.searchParams.get('root') || projectRoot() || ''
   const readMan = (root, id) => {
     try { return JSON.parse(fs.readFileSync(path.join(root, 'engines', id, 'manifest.json'), 'utf8')) } catch { return null }
@@ -1732,7 +1732,7 @@ function handleDownloadDir (req, res) {
     } catch { /* 目录不在就没有候选 */ }
     json(res, 200, {
       ok: true,
-      dir: weightsDirFor(root, qid, readMan(root, qid)) || 'checkpoints',
+      dir: (weightsLocationFor(root, qid, readMan(root, qid)) || {}).path || 'checkpoints',
       options,
     })
     return true
@@ -1762,9 +1762,9 @@ function handleDownloadDir (req, res) {
     if (!rel) { json(res, 400, { ok: false, error: '存放位置不合法（需引擎目录内的相对路径）' }); return }
     const dir = path.join(root, 'engines', id)
     fs.mkdirSync(dir, { recursive: true })
-    // 手动改 → 记全局（项目根相对），与名片 runtime.checkpoints 同一种写法。
+    // 手动改 → 记全局（项目根相对），来源 manual。
     fs.writeFileSync(path.join(dir, 'wizard.json'),
-      JSON.stringify({ downloadDir: `engines/${id}/${rel}`, updatedAt: new Date().toISOString() }, null, 2))
+      JSON.stringify({ downloadDir: `engines/${id}/${rel}`, source: 'manual', updatedAt: new Date().toISOString() }, null, 2))
     json(res, 200, { ok: true, dir: `engines/${id}/${rel}` })
   })
   return true
@@ -1871,21 +1871,21 @@ function handleEngineDownload (req, res) {
   return true
 }
 
-// 把当前解析出的权重目录写进快照（第 3 步下载开始/结束各一次）。
-//   只固化「当前值」，不改链条优先级（名片 > 快照 > 默认）。
+// 把当前解析出的权重目录写进下载记录（第 3 步下载开始/结束各一次，来源 post_download）。
+//   只固化「当前值」，不改链序（下载记录 > 名片遗留 > 约定，唯一实现在 lib 侧）。
 function writeDownloadSnapshot (root, id) {
-  const { weightsDirFor, toEngineRel } = require('./checkpointsPath')
+  const { weightsLocationFor, toEngineRel } = require('./checkpointsPath')
   let man = null
   try { man = JSON.parse(fs.readFileSync(path.join(root, 'engines', id, 'manifest.json'), 'utf8')) } catch { /* 无名片 */ }
-  const rel = weightsDirFor(root, id, man) || `engines/${id}/checkpoints`
+  const rel = (weightsLocationFor(root, id, man) || {}).path || `engines/${id}/checkpoints`
   // 自动（下载写盘）→ 记相对（引擎内），与手动改的全局记法区分。
   const engineRel = toEngineRel(rel, id) || 'checkpoints'
   try {
     const dir = path.join(root, 'engines', id)
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, 'wizard.json'),
-      JSON.stringify({ downloadDir: engineRel, updatedAt: new Date().toISOString() }, null, 2))
-  } catch { /* 快照写不了不影响下载 */ }
+      JSON.stringify({ downloadDir: engineRel, source: 'post_download', updatedAt: new Date().toISOString() }, null, 2))
+  } catch { /* 记录写不了不影响下载 */ }
 }
 
 // GET /wizard/fs/browse?path=  应用内文件夹浏览（向导自包含，不依赖主服务）
@@ -3491,8 +3491,8 @@ function handleInstallState (req, res) {
  * 只删项目根之内的路径：名片是外部输入，`..` 与绝对路径都不能让它指到别处。
  */
 function removeWeightsDir (root, id, dir) {
-  const { weightsDirFor } = require('./checkpointsPath')
-  const rel = weightsDirFor(root, id, readLocalManifest(dir)) || 'checkpoints'
+  const { weightsLocationFor } = require('./checkpointsPath')
+  const rel = (weightsLocationFor(root, id, readLocalManifest(dir)) || {}).path || 'checkpoints'
   const abs = path.resolve(root, rel)
   const base = path.resolve(root)
   if (abs !== base && !abs.startsWith(base + path.sep)) {

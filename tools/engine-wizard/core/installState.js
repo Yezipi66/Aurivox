@@ -7,8 +7,8 @@
 const fs = require('node:fs')
 const path = require('node:path')
 
-// 权重落盘路径只有一处答案：core/checkpointsPath.js。
-const { checkpointsAbsPath, resolveCheckpointsRel } = require('./checkpointsPath')
+// 权重落盘路径只有一处答案：core/checkpointsPath.js（链序在 lib/engines/checkpoints.js）。
+const { checkpointsAbsPath, weightsLocationFor } = require('./checkpointsPath')
 // v0.1.1：磁盘三节，读盘后投影成扁平视图。
 const { fromV011 } = require('../../../lib/engines/contract')
 
@@ -265,10 +265,10 @@ function installState (root, id, deps = {}) {
   // 权重落点以名片为准：旧名片可能写在 models/tts/<id>，与统一落点不同。
   //   两套口径（这一步按统一落点、第 5 步按名片）会给出相反结论。
   const manifest = hasClone ? readManifest(dir) : null
-  // 权重落点：名片 > 第 3 步快照 > 默认（引擎内相对），再拼回项目根相对。
-  //   写盘、第 4 步声明、第 5 步判断三处同源，改一处不漏两处。
-  const { weightsDirFor } = require('./checkpointsPath')
-  const weightRel = weightsDirFor(root, id, manifest)
+  // 权重落点：链序为 下载记录 > 名片遗留 > 约定（唯一实现在 lib/engines/checkpoints.js）。
+  //   写盘、下载、第 5 步判断同源，改一处不漏两处。
+  const { weightsLocationFor } = require('./checkpointsPath')
+  const weightRel = (weightsLocationFor(root, id, manifest) || {}).path
     || ['engines', String(id || ''), 'checkpoints'].join('/')
   const failure = hasClone ? envFailure(root, id) : null
   const running = hasClone ? envRunning(root, id) : null

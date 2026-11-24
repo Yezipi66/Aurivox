@@ -1,12 +1,13 @@
 'use strict'
-// 下载命令的落点 = 权重目录解析值（第 3 步快照 / 第 4 步名片 / 默认），
-//   且是引擎目录内的相对路径：命令在引擎目录里执行，写成 engines/<id>/... 会写到别处。
+// 下载命令的落点 = 权重目录解析值（下载记录 / 名片遗留 / 约定兜底，唯一实现在
+//   lib/engines/checkpoints.js），且是引擎目录内的相对路径：命令在引擎目录里执行，
+//   写成 engines/<id>/... 会写到别处。
 //
 // 守的是「状态 → 命令里的落点」，不是实现：
-//   ① 无声明无快照 → local_dir = checkpoints
-//   ② 第 3 步改过 → local_dir = 快照值
-//   ③ 名片声明 → local_dir = 名片值
-//   ④ 非法快照 → 仍落在引擎目录内（回退默认）
+//   ① 无记录无声明 → local_dir = checkpoints
+//   ② 第 3 步改过 → local_dir = 记录值
+//   ③ 记录在 → 记录盖过名片声明（名片不再承载落点）；无记录时名片声明仍生效（存量）
+//   ④ 非法记录 → 仍落在引擎目录内（按链序回退）
 
 const { test } = require('node:test')
 const assert = require('node:assert')
@@ -61,13 +62,22 @@ test('第 3 步改过存放位置后，命令跟随快照（引擎内相对）',
   assert.equal(localDirOf(e), 'weights/s2')
 })
 
-test('名片声明后，命令以名片为准', () => {
+test('下载记录在时，命令以记录为准（名片不再承载落点）', () => {
   const { root, dir } = mkdtempRoot()
   writeSnapshot(root, 'demo', 'weights/s2')
   fs.writeFileSync(path.join(dir, 'manifest.json'),
     JSON.stringify({ id: 'demo', runtime: { checkpoints: 'cp/from-card' } }))
   const e = buildEngineDownloadEntries(root, 'demo')[0]
-  // 名片的落点不在引擎目录下（models/tts/e1）⇒ 命令用绝对路径，避免相对引擎目录写错地方
+  // 记录在引擎目录内 ⇒ 命令用引擎内相对（cwd = 引擎目录）
+  assert.equal(localDirOf(e), 'weights/s2')
+})
+
+test('没有下载记录时，命令以名片声明为准（存量名片）', () => {
+  const { root, dir } = mkdtempRoot()
+  fs.writeFileSync(path.join(dir, 'manifest.json'),
+    JSON.stringify({ id: 'demo', runtime: { checkpoints: 'cp/from-card' } }))
+  const e = buildEngineDownloadEntries(root, 'demo')[0]
+  // 名片的落点不在引擎目录下 ⇒ 命令用绝对路径，避免相对引擎目录写错地方
   assert.equal(localDirOf(e), path.join(root, 'cp', 'from-card'))
 })
 

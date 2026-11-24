@@ -14,7 +14,7 @@ const https = require('node:https')
 const { progressFile, readProgress: readProgressOf, writeProgress: writeProgressOf,
   resetProgress: resetProgressOf } = require('./installState')
 // 落盘路径由 checkpointsPath 统一算，不在各调用点拼。
-const { resolveCheckpointsRel } = require('./checkpointsPath')
+const { weightsLocationFor } = require('./checkpointsPath')
 // 授权错误时的许可门槛说明，与第 4 步同一段文案。
 const { LICENSE_GATE_NOTE } = require('./models')
 
@@ -232,8 +232,9 @@ function runDownload (input = {}) {
 }
 
 /**
- * 权重落点：名片写了 runtime.checkpoints 就用它，没写才用统一落点。
- * 第 3 步写盘、第 4 步声明、第 5 步判定要落在同一处，否则「下好了」与
+ * 权重落点：链序为 下载记录 > 名片遗留声明 > 约定兜底（唯一实现在
+ * lib/engines/checkpoints.js 的 resolveWeightsLocation，这里只转调）。
+ * 第 3 步写盘、第 5 步判定要落在同一处，否则「下好了」与
  * 「目录不存在」会同时出现。
  */
 function weightsDir (root, id) {
@@ -241,8 +242,8 @@ function weightsDir (root, id) {
   try {
     manifest = JSON.parse(fs.readFileSync(path.join(root, 'engines', String(id), 'manifest.json'), 'utf8'))
   } catch (e) { manifest = null }
-  const rel = resolveCheckpointsRel(manifest, id)
-  return rel ? path.join(root, rel) : null
+  const loc = weightsLocationFor(root, id, manifest)
+  return loc ? path.join(root, loc.path) : null
 }
 
 /**
