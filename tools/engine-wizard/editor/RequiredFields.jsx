@@ -222,7 +222,7 @@ export default function RequiredFields ({ manifest, onChange, autofill, bindSlot
   return (
     <div className="section">
       <div className="section-hdr">
-        <h2>{t('Required fields', '必填字段')}</h2>
+        <h2>{t('Bindings the platform cannot derive', '平台推不出的绑定（其余按约定或默认）')}</h2>
         {/* 栏头是 uppercase，这句要按正常大小写排，所以单独把 textTransform 关掉。
             它说的是这一区真正的规矩：留空不是「还没填」，是「这台引擎没有这项能力」。 */}
         <span className="field-hint"

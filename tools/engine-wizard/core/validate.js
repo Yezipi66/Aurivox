@@ -136,14 +136,24 @@ function diagnose (rawManifest) {
     }
   })
 
-  // ---- 3. 顶层必填（平台会抛，这里只是提前说）----------------------
-  for (const key of ['id', 'label', 'runtime']) {
+  // ---- 3. 顶层结构：id 是结构性的（目录名即 id，缺了无从注册）；
+  //   label / runtime 降为提示：label 缺了界面退回 id，runtime 的环境路径按约定
+  //   （engines/<id>/.venv）推导，子项的物理缺口在 3b 里各自判。
+  if (manifest.id === undefined) {
+    push('error', 'ENGINE_MANIFEST_INCOMPLETE',
+      `少了顶层必填项「id」。`, {
+      section: 'id', field: 'id', sectionMeta: SECTIONS_BY_KEY.id || null,
+      danger: DANGER.BLOCK,
+    })
+  }
+  for (const key of ['label', 'runtime']) {
     if (manifest[key] === undefined) {
-      push('error', 'ENGINE_MANIFEST_INCOMPLETE',
-        `少了顶层必填项「${key}」。`, {
-        section: key, field: key, sectionMeta: SECTIONS_BY_KEY[key] || null,
-        danger: DANGER.BLOCK,
-      })
+      push('warn', 'TOP_LEVEL_MISSING',
+        key === 'label'
+          ? '没有顶层 label：界面上会显示 id 代替。'
+          : '没有顶层 runtime：环境路径按约定 engines/<id>/.venv 推导，需要时再补。',
+        { section: key, field: key, sectionMeta: SECTIONS_BY_KEY[key] || null,
+          danger: DANGER.SILENT })
     }
   }
 
@@ -172,19 +182,32 @@ function diagnose (rawManifest) {
   const REQUIRED_KEYS = [
     // text 不在必填里：有的引擎不读正文（vc 这类转换已有音频的方法），
     //   它也没有对应的 capability 开关能表达「不需要文本」。
-    // 参考音频默认要（多数引擎靠参考音频定音色）；引擎真的不用时写
-    //   capabilities.requires_reference_audio = false，这一项随之不再要求。
-    { path: 'call.bind.ref_audio', v: bindObj.ref_audio, section: 'call',
-      when: needsBind && (manifest.capabilities || {}).requires_reference_audio !== false &&
-        !argvSlots.has('ref_audio') },
+    // ref_audio 降为提示（见下方 REF_AUDIO_UNBOUND）：合成时如实报，不拦。
     { path: 'call.bind.output_path', v: bindObj.output_path, section: 'call',
       when: needsBind && returns === 'file' && !argvSlots.has('output_path') },
-    { path: 'runtime.python', v: rt.python, section: 'runtime' },
     { path: 'runtime.entry', v: rt.entry, section: 'runtime' },
     // 启动脚本不是平台通用宿主 ⇒ 平台不知道就绪端点，照旧必填。
     { path: 'runtime.ready_endpoint', v: rt.ready_endpoint, section: 'runtime',
       when: !!rt.entry && !isSharedHost(rt.entry) },
   ]
+  // ref_audio：声明了需要而没绑槽位 ⇒ 降为提示。合成时平台会在响应的
+  //   platform_warnings 里说「本次未携带参考音频」，引擎输出照常透传。
+  if (needsBind && (manifest.capabilities || {}).requires_reference_audio !== false &&
+      !argvSlots.has('ref_audio') && !bindObj.ref_audio) {
+    push('warn', 'REF_AUDIO_UNBOUND',
+      '引擎声明了需要参考音频，但没有绑定槽位：合成时将不带参考音频（音色可能不对），'
+        + '引擎输出会照常透传。',
+      { section: 'call', field: 'call.bind.ref_audio',
+        sectionMeta: SECTIONS_BY_KEY.call || null, danger: DANGER.SILENT })
+  }
+  // runtime.python：按约定 engines/<id>/.venv 推导，缺了不再是拦下理由。
+  if (!rt.python) {
+    push('warn', 'RUNTIME_PYTHON_CONVENTION',
+      '没有 runtime.python：平台按约定 engines/<id>/.venv 推导；'
+        + '推导不出时引擎无法启动。',
+      { section: 'runtime', field: 'runtime.python',
+        sectionMeta: SECTIONS_BY_KEY.runtime || null, danger: DANGER.SILENT })
+  }
   for (const slot of argvSlots) {
     if (!String(bindObj[slot] || '').trim()) continue
     push('error', 'CALL_SLOT_DECLARED_TWICE',
@@ -205,20 +228,19 @@ function diagnose (rawManifest) {
     }
   }
 
-  // 模型权重：引擎得说清从哪个参数收权重（call.weights）。落点不在这里声明，
-  //   由第 3 步快照给出（v0.1.2 起 runtime.checkpoints 弃用）。
-  //   判据是平台的 weightsProblem（hostProfile.js），这里只把它翻成一条诊断。
-  //   只在要过通用宿主时查：自带服务脚本的引擎，权重由它自己的启动参数决定。
+  // 模型权重：引擎得说清从哪个参数收权重（call.weights）。降为提示：
+  //   命令里没有 {checkpoints} 时引擎从它自己的默认位置读权重，第 5 步真跑
+  //   会如实暴露；这里只负责把这件事说在前面。
   if (needsBind) {
     // 落点来自第 3 步快照（不在名片里）：这里拿不到 appDir/id，就先不传 ⇒ 平台不知道落点时不拦。
     const wp = hostProfile().weightsProblem({ ...manifest, call: callObj })
     if (wp) {
-      push('error', 'ENGINE_MANIFEST_INCOMPLETE',
+      push('warn', 'WEIGHT_BINDING_MISSING',
         wp.field === 'call.weights'
           ? `「call.weights」的值不成立：${wp.why}。`
-          : '少了必填项「模型权重」：引擎不知道从哪个参数读权重。',
+          : `引擎不知道从哪个参数读权重（${wp.why}）。合成时若命令里没有 {checkpoints}，引擎将从它自己的默认位置读权重。`,
         { section: 'call', field: wp.field, sectionMeta: SECTIONS_BY_KEY.call || null,
-          danger: DANGER.BLOCK })
+          danger: DANGER.SILENT })
     }
   }
 

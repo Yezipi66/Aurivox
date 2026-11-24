@@ -20,10 +20,12 @@ const base = () => ({
 })
 const errFields = (m) => diagnose(m).filter((d) => d.level === 'error').map((d) => d.field)
 
-test('写了权重目录、没交给引擎 ⇒ 平台判缺，检查器报一条必填错误', () => {
+test('写了权重目录、没交给引擎 ⇒ 检查器报一条提示（合成时引擎读自己的默认权重）', () => {
   const m = base()
   assert.equal(weightsProblem(m).field, 'call.init_args')
-  assert.deepEqual(errFields(m), ['call.init_args'])
+  const diag = diagnose(m)
+  assert.deepEqual(diag.filter((d) => d.level === 'error').map((d) => d.field), [])
+  assert.deepEqual(diag.filter((d) => d.level === 'warn').map((d) => d.field), ['call.init_args'])
 })
 
 test('init_args 里有一项带 {checkpoints} ⇒ 不报', () => {
