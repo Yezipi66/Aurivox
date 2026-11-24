@@ -22,7 +22,10 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
  */
 function weightsLocationFor (root, engineId, manifest) {
   const lib = require(path.join(REPO_ROOT, 'lib', 'engines', 'checkpoints.js'))
-  const declared = lib.declaredCheckpointsOf(manifest)
+  let declared = lib.declaredCheckpointsOf(manifest)
+  // 向导侧的外部输入严格校验：绝对路径与 .. 一律视同未声明（旧 weightsDirFor 同口径），
+  //   草稿里写坏的落点不许把权重引到引擎目录之外。
+  if (declared && (path.isAbsolute(declared) || declared.split('/').includes('..'))) declared = ''
   return lib.resolveWeightsLocation(root, engineId, declared)
 }
 
