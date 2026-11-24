@@ -1652,6 +1652,12 @@ function buildEngineDownloadEntries (root, id) {
         + (argv ? '; rewritten against the engine environment.' : '; no matching executable in the engine environment, command only.'),
     })
   }
+  // 执行者分层标注：hf / 魔搭命令由平台解释器执行（Owner 2026-11-24 裁决），
+  //   界面与执行端读同一个 runner 字段。
+  const { applyExecutorTiers } = require('./downloadExecutor')
+  for (const e of entries) {
+    if (Array.isArray(e.argv) && e.argv.length) e.runner = applyExecutorTiers(e.argv, root).runner
+  }
   return entries.sort((a, b) => a.priority - b.priority || a.key.localeCompare(b.key))
 }
 
@@ -1797,6 +1803,8 @@ function handleEngineDownload (req, res) {
       json(res, 400, { ok: false, code: 'BAD_PLACEHOLDER', error: '命令里有未展开的占位符' })
       return
     }
+    const { applyExecutorTiers } = require('./downloadExecutor')
+    const tiered = applyExecutorTiers(argv, root)
     const { childEnvFor } = require('./envInstall')
     res.writeHead(200, {
       'content-type': 'text/event-stream',
@@ -1807,7 +1815,7 @@ function handleEngineDownload (req, res) {
       res.write(`event: ${event}\n`)
       res.write(`data: ${JSON.stringify(data)}\n\n`)
     }
-    send('argv', { argv: argv.map(String), cwd: dir })
+    send('argv', { argv: tiered.argv.map(String), runner: tiered.runner, cwd: dir })
     let child
     try {
       // 缓存落在引擎目录内：modelscope / huggingface 默认往用户目录建缓存与符号链接，
@@ -1827,7 +1835,7 @@ function handleEngineDownload (req, res) {
       if (_org) {
         try { fs.mkdirSync(path.join(dlEnv.MODELSCOPE_CACHE, 'hub', _org, _org), { recursive: true }) } catch { /* 同上 */ }
       }
-      child = spawn(argv[0], argv.slice(1), {
+      child = spawn(tiered.argv[0], tiered.argv.slice(1), {
         cwd: dir, windowsHide: true, shell: false,
         env: dlEnv,
       })
