@@ -1652,8 +1652,7 @@ function buildEngineDownloadEntries (root, id) {
         + (argv ? '; rewritten against the engine environment.' : '; no matching executable in the engine environment, command only.'),
     })
   }
-  // 执行者分层标注：hf / 魔搭命令由平台解释器执行（Owner 2026-11-24 裁决），
-  //   界面与执行端读同一个 runner 字段。
+  // 执行者分层标注：hf / 魔搭命令由平台解释器执行，界面与执行端读同一个 runner 字段。
   const { applyExecutorTiers } = require('./downloadExecutor')
   for (const e of entries) {
     if (Array.isArray(e.argv) && e.argv.length) e.runner = applyExecutorTiers(e.argv, root).runner
@@ -1824,6 +1823,8 @@ function handleEngineDownload (req, res) {
         MODELSCOPE_CACHE: path.join(dir, '.cache', 'modelscope'),
         HF_HOME: path.join(dir, '.cache', 'hf'),
       })
+      // 平台统一凭据：hf / 魔搭令牌只走子进程 env，不进 argv、不进名片、不进响应体。
+      Object.assign(dlEnv, hfToken.downloadEnv())
       for (const k of ['MODELSCOPE_CACHE', 'HF_HOME']) {
         try { fs.mkdirSync(dlEnv[k], { recursive: true }) } catch { /* 建不了就用默认位置 */ }
       }
@@ -2290,6 +2291,30 @@ function handleHfToken (req, res) {
     }
     const r = hfToken.writeToken(body.token)
     json(res, r.ok ? 200 : 400, { ...r, configured: hfToken.hasToken() })
+  }, 16 * 1024)
+  return true
+}
+
+function handleModelscopeToken (req, res) {
+  if (!req.url || !/^\/wizard\/modelscope-token(?:\?|$)/.test(req.url)) return false
+  if (req.method === 'GET') {
+    json(res, 200, { ok: true, configured: hfToken.hasKind('modelscope') })
+    return true
+  }
+  if (req.method === 'DELETE') {
+    const r = hfToken.clearKind('modelscope')
+    json(res, r.ok ? 200 : 500, { ...r, configured: hfToken.hasKind('modelscope') })
+    return true
+  }
+  if (req.method !== 'POST') return false
+  readBody(req, (err, body) => {
+    if (err || !body || body.tooBig) {
+      json(res, 400, { ok: false, code: 'BAD_JSON', error: 'The request body is not valid JSON.',
+        errorZh: '请求格式错误。', configured: hfToken.hasKind('modelscope') })
+      return
+    }
+    const r = hfToken.writeKind('modelscope', body.token)
+    json(res, r.ok ? 200 : 400, { ...r, configured: hfToken.hasKind('modelscope') })
   }, 16 * 1024)
   return true
 }
@@ -3596,7 +3621,7 @@ function handleResetProgress (req, res) {
 module.exports = {
   handleState, handleResolve, handleProbe, handleDeps, handleHardware,
   handleClone, handleEnv, handleDownload, handleDownloadProgress, handleDownloadAttach, handleDownloadFiles, handleModels,
-  handleDownloadManifest, handleDownloadFile, handleDownloadUrl, handleDownloadCancel, handleRunScript, handleHfToken,
+  handleDownloadManifest, handleDownloadFile, handleDownloadUrl, handleDownloadCancel, handleRunScript, handleHfToken, handleModelscopeToken,
   handleDownloadEntries, handleDownloadDir, handleFsBrowse, handlePickDir, handleEngineDownload,
   scanDocDownloadCommands,
   handleVerifyChecks, handleVerifyAudioStream, handleVerifyMeasure, handleVerifyMeasureProgress, handleVerifyMeasureCancel, handleVerifyRef, handleVerifyRefs, handleVerifyRefFile, handleRefUpload, handleVerify, handleVerifyAudio, handleProfile, handleParams, handleCliArgs,

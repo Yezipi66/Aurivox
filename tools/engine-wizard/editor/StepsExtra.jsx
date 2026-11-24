@@ -158,6 +158,8 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
   // HF 访问令牌：只知道配置了没有（null = 还没问过后端），令牌本身不进前端状态。
   //   tokenDialog 不为 null 时显示弹窗：{ info: 后端的 GATED 结果或 null, retry: 保存后要重做的事 }。
   const [hfConfigured, setHfConfigured] = React.useState(null)
+  // 魔搭令牌：与 HF 同一套本机私有存储（state/modelscope-token），界面同样只知道配置了没有。
+  const [msConfigured, setMsConfigured] = React.useState(null)
   // 第 3 步「存放位置」：可改，写快照 engines/<id>/wizard.json。
   //   与第 4 步名片的 registration.runtime.checkpoints 由后端同一条链取值。
   const [dirValue, setDirValue] = React.useState('')
@@ -176,6 +178,10 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
       .then((r) => r.json())
       .then((j) => { if (j && j.ok) setHfConfigured(!!j.configured) })
       .catch(() => { /* 端点不通 ⇒ 状态未知，弹窗里照样能填 */ })
+    fetch('/wizard/modelscope-token')
+      .then((r) => r.json())
+      .then((j) => { if (j && j.ok) setMsConfigured(!!j.configured) })
+      .catch(() => { /* 同上 */ })
   }, [])
 
   // 持久化：从会话段恢复状态（sessionStorage，键含 id 与 url）。
@@ -889,15 +895,18 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
     closeTokenDialog()
     if (retry) retry()
   }
-  const saveToken = async (token) => {
+  const saveToken = async (token, platform = 'hf') => {
     setTokenBusy(true); setTokenErr(null)
     try {
-      const resp = await fetch('/wizard/hf-token', {
+      const resp = await fetch(platform === 'modelscope' ? '/wizard/modelscope-token' : '/wizard/hf-token', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ token }),
       })
       const j = await resp.json()
-      if (j && typeof j.configured === 'boolean') setHfConfigured(j.configured)
+      if (j && typeof j.configured === 'boolean') {
+        if (platform === 'modelscope') setMsConfigured(j.configured)
+        else setHfConfigured(j.configured)
+      }
       if (!j || !j.ok) {
         setTokenErr(lang === 'zh' ? ((j && j.errorZh) || '令牌保存失败。') : ((j && j.error) || 'Could not save the token.'))
         return
@@ -907,12 +916,15 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
       setTokenErr(lang === 'zh' ? '令牌保存失败。' : 'Could not save the token.')
     } finally { setTokenBusy(false) }
   }
-  const clearToken = async () => {
+  const clearToken = async (platform = 'hf') => {
     setTokenBusy(true); setTokenErr(null)
     try {
-      const resp = await fetch('/wizard/hf-token', { method: 'DELETE' })
+      const resp = await fetch(platform === 'modelscope' ? '/wizard/modelscope-token' : '/wizard/hf-token', { method: 'DELETE' })
       const j = await resp.json()
-      if (j && typeof j.configured === 'boolean') setHfConfigured(j.configured)
+      if (j && typeof j.configured === 'boolean') {
+        if (platform === 'modelscope') setMsConfigured(j.configured)
+        else setHfConfigured(j.configured)
+      }
     } catch (e) {
       setTokenErr(lang === 'zh' ? '令牌清除失败。' : 'Could not remove the token.')
     } finally { setTokenBusy(false) }
@@ -1200,8 +1212,23 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                       : hfConfigured === false ? t('Not configured', '未配置') : t('Unknown', '未知')}
                     {' '}
                     <button className="btn btn-sm" type="button"
-                      onClick={() => setTokenDialog({ info: null, retry: null })}>
+                      onClick={() => setTokenDialog({ platform: 'hf', info: null, retry: null })}>
                       {hfConfigured ? t('Change or clear', '更换或清除') : t('Set', '设置')}
+                    </button>
+                  </span>
+                </>
+              )}
+              {rows.some((f) => f.tool === 'modelscope') && (
+                <>
+                  <span className="pk">{t('ModelScope token', '魔搭令牌')}</span>
+                  <span className="pv">
+                    {msConfigured === true
+                      ? t('Configured', '已配置')
+                      : msConfigured === false ? t('Not configured', '未配置') : t('Unknown', '未知')}
+                    {' '}
+                    <button className="btn btn-sm" type="button"
+                      onClick={() => setTokenDialog({ platform: 'modelscope', info: null, retry: null })}>
+                      {msConfigured ? t('Change or clear', '更换或清除') : t('Set', '设置')}
                     </button>
                   </span>
                 </>
@@ -1572,13 +1599,14 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
 
       {tokenDialog && (
         <HfTokenDialog
+          platform={tokenDialog.platform || 'hf'}
           info={tokenDialog.info}
           canRetry={!!tokenDialog.retry}
-          configured={hfConfigured}
+          configured={tokenDialog.platform === 'modelscope' ? msConfigured : hfConfigured}
           busy={tokenBusy}
           error={tokenErr}
-          onSave={saveToken}
-          onClear={clearToken}
+          onSave={(token) => saveToken(token, tokenDialog.platform || 'hf')}
+          onClear={() => clearToken(tokenDialog.platform || 'hf')}
           onRetry={retryAfterToken}
           onClose={closeTokenDialog}
         />
@@ -1642,10 +1670,11 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
 // HF 访问令牌弹窗。形态复用主界面的 .modal-overlay / .modal-card。
 //   info 是后端的 GATED 结果（reason 三种，见 core/download.js 的 gatedResult），手动打开时为 null。
 //   输入框是受控的局部状态，弹窗关掉就丢；保存走父组件的 onSave，父组件不留副本。
-function HfTokenDialog ({ info, canRetry, configured, busy, error, onSave, onClear, onRetry, onClose }) {
+function HfTokenDialog ({ platform = 'hf', info, canRetry, configured, busy, error, onSave, onClear, onRetry, onClose }) {
   const { t, lang } = useT()
   const [token, setToken] = React.useState('')
   const zh = lang === 'zh'
+  const ms = platform === 'modelscope'
   const reason = info && info.reason
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -1653,7 +1682,8 @@ function HfTokenDialog ({ info, canRetry, configured, busy, error, onSave, onCle
         style={{ maxWidth: 560, padding: 20 }}
         onClick={(e) => e.stopPropagation()}>
         <div className="confirm-hdr">
-          <span>{t('Hugging Face authorization', 'Hugging Face 授权')}</span>
+          <span>{ms ? t('ModelScope authorization', 'ModelScope 授权')
+            : t('Hugging Face authorization', 'Hugging Face 授权')}</span>
         </div>
         <div className="confirm-body">
           {info && (
@@ -1668,7 +1698,16 @@ function HfTokenDialog ({ info, canRetry, configured, busy, error, onSave, onCle
                 '，登录并接受许可后点击「重试」，或改用魔搭镜像。')}
             </p>
           )}
-          {reason !== 'LICENSE_NOT_ACCEPTED' && (
+          {ms ? (
+            <p style={info ? undefined : { marginTop: 0 }}>
+              {t('Create an access token at ', '在 ')}
+              <a href="https://modelscope.cn/my/myaccesstoken" target="_blank" rel="noreferrer">
+                modelscope.cn/my/myaccesstoken
+              </a>
+              {t('. Enter it only once; failed files are retried after it is saved.',
+                ' 创建一个访问令牌。只需填写一次，保存后会自动重试失败的文件。')}
+            </p>
+          ) : (
             <p style={info ? undefined : { marginTop: 0 }}>
               {t('Create a read token at ', '在 ')}
               <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer">
@@ -1688,7 +1727,7 @@ function HfTokenDialog ({ info, canRetry, configured, busy, error, onSave, onCle
           </div>
           <input className="control" type="password" autoComplete="off" spellCheck={false}
             placeholder={configured ? t('Enter a new token to replace the saved one', '填写新令牌以更换已保存的令牌')
-              : t('hf_…', 'hf_…')}
+              : (ms ? t('Paste the access token', '粘贴访问令牌') : t('hf_…', 'hf_…'))}
             value={token}
             onChange={(e) => setToken(e.target.value)}
             style={{ width: '100%', marginTop: 8 }} />

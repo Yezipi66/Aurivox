@@ -74,6 +74,8 @@ function validatePlugin () {
     wb.handleInstallState, wb.handleResetProgress,
     // hf-token 认的是 /wizard/hf-token 整串，后面只能跟 ?，与本表其它前缀无一互为前缀。
     wb.handleHfToken,
+    // modelscope-token 同形同源：存储分文件，路由与 hf-token 不互为前缀。
+    wb.handleModelscopeToken,
     handleInstalled, handleSave, handleCards,
     // run-script 认 /wizard/run-script 整串，与 download 一族不互为前缀，位置不影响路由。
     wb.handleRunScript,
