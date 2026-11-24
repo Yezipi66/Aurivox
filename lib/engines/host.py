@@ -566,12 +566,14 @@ class SeedPlan(object):
         self.mode = None
 
         if spec is None:
-            # 没写就拒绝启动：否则「不支持」和「忘了写」无法区分，seed 会被静默忽略。
-            raise ValueError(
-                "call.seed 没写。契约 §5.2.1 要求它必须显式写出来："
-                '{"arg":"<参数名>"} / {"mode":"global","rngs":[...]} / "none"'
-                "不写会让「不支持」和「忘了写」长得一模一样，"
-                "而后者今天的表现是静默忽略 seed。")
+            # 名片没写 call.seed：按 "none" 处理（不可复现，宿主显式拒收 seed 请求）。
+            #   可复现性声明是增强，不是门槛：名片对不对的唯一标准是真实合成出声。
+            sys.stderr.write(
+                "%s call.seed 没写：按 \"none\" 处理（不可复现）。"
+                "要声明可复现性，在名片 call.seed 写 "
+                '{"arg":"<参数名>"} / {"mode":"global","rngs":[...]} / "none"。\n' % BANNER)
+            self.mode = "none"
+            return
 
         if spec == "none":
             self.mode = "none"
