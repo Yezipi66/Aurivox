@@ -56,7 +56,7 @@ test('下载记录与名片声明同时存在时，以记录为准', () => {
   assert.equal(loc(root, 'demo', manifest), 'engines/demo/weights/s2')
 })
 
-// ④ 名片声明（无记录）→ 名片值：存量名片的遗留兼容（gpt-sovits 这类永不搬迁的落点）
+// ④ 名片声明（无记录）→ 名片值：存量名片的遗留兼容（声明了非约定落点且记录缺失时生效）
 test('没有下载记录时，名片声明的 runtime.checkpoints 仍然生效', () => {
   const root = mkdtempRoot()
   const manifest = { id: 'demo', runtime: { checkpoints: 'cp/from-card' } }

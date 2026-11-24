@@ -100,10 +100,10 @@ test('ready:false ⇒ 缺了，如实说缺', () => {
 
 test('ready:null ⇒ 必须说「说不出来」，不得说成齐了或缺了', () => {
   const { id } = manifestOk(['model.pt'])
-  // 关键：把两段都从磁盘上的名片里删掉，平台解析出来的 profile 就说不知道
+  // 关键：落点声明还在（目录也在），但名片不再点名任何文件 ⇒ 平台说不出齐不齐。
+  //   「落点没声明」是另一回事：约定兜底让状态如实报缺，不再伪装成未知。
   const mkdtempEngineDir = path.join(mkdtempEnginesDir, id)
   const raw = JSON.parse(fs.readFileSync(path.join(mkdtempEngineDir, 'manifest.json'), 'utf-8'))
-  delete raw.runtime.checkpoints
   delete raw.models.required
   fs.writeFileSync(path.join(mkdtempEngineDir, 'manifest.json'), JSON.stringify(raw))
 
