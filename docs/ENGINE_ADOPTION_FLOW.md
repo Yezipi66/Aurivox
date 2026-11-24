@@ -170,6 +170,17 @@ git lfs pull          # ← 这就是「必须 clone 而不是下 zip」的理�
 
 ---
 
+### ⭐ 执行者与凭据（2026-11-24 裁决）
+
+- **执行者分层**：hf / 魔搭类命令一律用平台解释器执行（venv/Scripts 里的同名脚本）；
+  引擎解释器只留给真正的上游脚本与 `{engine_python}` 形态命令（installs_env 标注那类）。
+  名片与嗅探结果只声明「来源」，不声明用哪个解释器跑。入口清单与执行 SSE 事件
+  都带 runner 字段（platform / as-declared）。
+- **凭据统一管理**：hf / 魔搭令牌存平台本机私有文件（state/<平台>-token，600 权限），
+  端点 /wizard/hf-token 与 /wizard/modelscope-token 只回 { ok, configured }；
+  令牌到达引擎的唯一方式是下载子进程的环境变量（hfToken.downloadEnv），
+  不进 argv、不进名片、不进任何响应体。G2 守卫盯「凭据 env 字面量只允许唯一出口」。
+
 ## 四、第 5 步：三块独立显示，缺哪块写哪块
 
 [决定] **不是「四道校验」，是三块互不依赖的结果。** ⛔ 不绑成一个必须全过的门。
