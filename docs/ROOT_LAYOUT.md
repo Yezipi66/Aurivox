@@ -37,6 +37,7 @@ batch13 的第一版守卫列的是**坏名字的形状**（`apply-*` / `probe_*
 | `pipeline` | 目录 | 打标 / 分离 / 切片，所有引擎共用；换引擎时不换 | 是 |
 | `tools` | 目录 | 构建 / 部署 / 检查 / 开发脚本（助手产出物归 `tools/dev/`） | 是 |
 | `docs` | 目录 | 契约与决策记录。本文件也在这里 | 是 |
+| `test` | 目录 | 跨模块的验收测试（`tools/run_tests.cjs` 单独收集这个目录）。丢了会怎样：第 5 步验收记录的字段契约与时效现算不再有测试，`acceptance` 节的形状漂移没人发现 | 否 |
 | `data` | 目录 | 用户的东西：改过、删了要不回来 | 是 |
 | `vendor` | 目录 | 第三方**成品**（ffmpeg / micromamba）：原封不动就能跑，我们没改过一行 | 否 |
 | `models` | 目录 | 全部权重。二进制、能重新下载、不进 git | 否 |
@@ -55,6 +56,7 @@ batch13 的第一版守卫列的是**坏名字的形状**（`apply-*` / `probe_*
 | `GPT_SoVITS` | 目录 | **空壳，不是权重树**。上游 `engines/gpt-sovits/infer/TTS.py` 的 `TTS_Config.__init__` 有一句无条件的 `os.makedirs("GPT_SoVITS/configs/")`，相对引擎 CWD（= 项目根，`infer_server.py:62` 显式 chdir，`_aurivox_relativise_paths` 依赖它）。本项目走 `lib/inference/tts_infer.yaml` 这条绝对路径，「用默认配置」那个分支永远不进 ⇒ **这个目录从不被读写，删掉毫无影响，下次起引擎会自动重建**。⚠ 放行的只是空壳：`lib/root_layout.node.test.js` 盯着它，里面一旦出现**任何文件**就红（顶层这棵权重树已于 batch14 移出项目，权重归 `models/`） | 否 |
 | `.hermes` | 目录 | 已 ignore；`archive/SCOPE_r12c.md` §3 Batch 5 决定它是迁 `cache/hermes/` 还是留 | 否 |
 | `.workbuddy` | 目录 | WorkBuddy 的项目数据（会话工作日志、长期笔记）。⛔ 不是缓存 —— 删了不会自动生成，只会丢工作记忆，代码不受影响。不进 git：随工作树走 | 否 |
+| `.zwork` | 目录 | 助手会话的运行记录：子任务的原始答复在 `.zwork/runs/<id>/` 下，审计文件里引用的回执就在这里。⛔ 不是缓存：工具运行时会重建这个目录，但删掉的回执不会回来，只丢工作记录，代码不受影响。不进 git（`.gitignore` 的 `/.zwork/`） | 否 |
 | `.github` | 目录 | GitHub Actions 的工作流定义（`.github/workflows/ci.yml`）。⭐ 丢了会怎样：CI 停止自动跑，回归只能靠人记得手动跑测试 —— 守卫会腐烂 | 是 |
 
 ## 改这张表的规矩

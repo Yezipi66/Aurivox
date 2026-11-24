@@ -187,6 +187,11 @@ tools/deploy/.deploy_selection.json
 .patch-backup/
 aurivox-*-update
 backups
+# 根目录的 backup/：本机手工备份（名片迁移前的备份、工作树快照），内含上万个副本测试文件。
+#   上一行的 backups 匹配不到它；误 add 会把整棵备份带进仓库。只锚根目录，不碰别处同名目录。
+/backup/
+# 助手会话的运行记录（子任务的原始回执），只在本机有意义。
+/.zwork/
 .hermes/tools/dev/_scratch/
 .hermes/
 tools/dev/_scratch/
