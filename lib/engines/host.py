@@ -716,6 +716,28 @@ class Engine(object):
             sys.stderr.write("%s LOAD FAILED after %ss\n%s\n"
                              % (BANNER, self.load_seconds, self.error))
 
+    def _generator_rate_fallbacks(self):
+        """流式产出的每块不带采样率时，依次退到的来源。
+
+        名片声明在前：那是接入者明确写下的值，用来覆盖引擎对象上读错的属性。
+        引擎对象自述在后：不写名片也能接上，换一份权重时跟着权重走。
+        两者都有且不一致时照名片取，并在状态行里说出分歧，不静默选一个。
+        """
+        out = []
+        declared = _positive_rate(self.call.get("generator_sample_rate"))
+        if declared:
+            out.append((declared, "manifest:call.generator_sample_rate"))
+        own = _object_rate(self.obj)
+        if own:
+            if declared and own[0] != declared:
+                _status("%s WARNING 名片 call.generator_sample_rate=%d，引擎对象 %s=%d，"
+                        "两者不一致，按名片写出\n" % (BANNER, declared, own[1], own[0]))
+            out.append(own)
+        caps = _positive_rate(self.profile.get("output_sample_rate"))
+        if caps:
+            out.append((caps, "manifest:capabilities.output_sample_rate"))
+        return out
+
     # -- 合成 ---------------------------------------------------------------
     def synthesize(self, text, ref_audio_path, call_params, seed=None, method_cfg=None,
                    ref_text=None):
@@ -943,6 +965,7 @@ class Engine(object):
             kwargs[bind["output_path"]] = out_dir
 
         seed_info = None
+        rate_source = None
         try:
             if seed is not None:
                 if self.seed_plan.mode == "arg":
@@ -965,14 +988,10 @@ class Engine(object):
             elif returns == "dir":
                 data = _pick_audio_in_dir(out_dir, self.call["class"])
             elif returns == "generator":
-                # CosyVoice2 五个推理方法都返回生成器。
-                # 采样率从 call.generator_sample_rate 取（名片声明）
-                # 不从 item 里猜：万一项里没有，它就该响亮地失败，
-                # 而默默塞一个 16000 会得到变调的音频，且不报错。
-                data = _collect_generator(
-                    result,
-                    self.call.get("generator_sample_rate"),
-                    method_label)
+                # 采样率的取值顺序见 _collect_generator；取到的是哪一个来源，
+                #   随结果记进 meta 与响应头，兜底值不冒充引擎给的值。
+                data, _rate, rate_source = _collect_generator(
+                    result, method_label, self._generator_rate_fallbacks())
             else:
                 data = result
                 if not isinstance(data, (bytes, bytearray)):
@@ -990,6 +1009,13 @@ class Engine(object):
             meta["infer_seconds"] = round(elapsed, 2)
             if meta.get("duration"):
                 meta["rtf"] = round(elapsed / meta["duration"], 2)
+            if rate_source:
+                meta["sample_rate_source"] = rate_source
+                if rate_source == "fallback":
+                    _status("%s WARNING %s 没有给出采样率（每块产出、名片、引擎对象都没有），"
+                            "按 %d Hz 写出 WAV，音调可能不对。在名片 call.generator_sample_rate "
+                            "写上引擎真实的输出采样率即可消除这条提示\n"
+                            % (BANNER, method_label, GENERATOR_FALLBACK_RATE))
             return data, meta
         finally:
             if out_path:
@@ -1034,42 +1060,77 @@ def _pick_audio_in_dir(out_dir, label):
     return data
 
 
-def _collect_generator(result, sample_rate, call_desc):
-    """把上游的生成器收成一个 WAV 字节流。
+# 流式产出的采样率兜底：每块自带的、名片声明的、引擎对象自述的都没有时，按这个值写 WAV。
+#   这一路不拒收：平台无从验证采样率对不对，拒收只会让一台合法引擎整台不可用；
+#   用兜底值写出，并在 meta / 响应头 / 状态行里标明「这是猜的」，由调用方据实判断。
+GENERATOR_FALLBACK_RATE = 24000
+
+# 引擎对象上表示输出采样率的常见属性名。只在读到正整数时采用，
+#   读到布尔、字符串、张量或越界的数一律当没有。
+_RATE_ATTRS = ("sample_rate", "sampling_rate", "output_sample_rate", "sr")
+
+
+def _positive_rate(value):
+    """采样率只认正整数赫兹（整数形式的浮点也算），上限 768000。其余一律 None。"""
+    if isinstance(value, bool):
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    if f <= 0 or f != int(f) or f > 768000:
+        return None
+    return int(f)
+
+
+def _object_rate(obj):
+    """引擎对象自述的采样率：先看对象本身，再看它的 model 属性。返回 (采样率, 来源) 或 None。"""
+    if obj is None:
+        return None
+    holders = [(obj, "engine")]
+    try:
+        inner = getattr(obj, "model", None)
+    except Exception:
+        inner = None
+    if inner is not None:
+        holders.append((inner, "engine.model"))
+    for holder, label in holders:
+        for name in _RATE_ATTRS:
+            try:
+                rate = _positive_rate(getattr(holder, name, None))
+            except Exception:
+                rate = None
+            if rate:
+                return rate, "%s.%s" % (label, name)
+    return None
+
+
+def _collect_generator(result, call_desc, fallbacks=None):
+    """把上游的生成器收成一个 WAV 字节流，返回 (字节, 采样率, 来源)。
 
      为什么要有第三种形态
 
       `call.returns` 原本只有两种：
         "file"   上游接受 output_path，自己写文件
         "bytes"  上游返回 bytes
-      而 CosyVoice2 五个推理方法（inference_sft / zero_shot /
-      cross_lingual / instruct2 / vc）全是生成器：
-      `yield {"tts_speech": tensor, "sample_rate": 24000}`，
-      一次 yield 一块。非流式时也只是攒完再 yield 一次。
+      流式合成天然是另一种形状：推理方法一次 yield 一块
+      `{"tts_speech": tensor[, "sample_rate": N]}`，非流式时也只是攒完再 yield 一次。
+      平台必须认这个形状，而不是给某一台引擎单独写 wrapper：
+      每个非标准引擎配一个 wrapper，两套实现迟早分叉。
 
-       这不是 CosyVoice 独有的怪癖：「流式合成」天然就是这个形状，
-        而平台的立场是「不应该损害对应模型的功能」
-        （五个方法一个不落）⇒ 平台必须认这个形状，否则那五分之四的能力接不了。
-
-       所以加这一种，而不是给 CosyVoice 单独写个 wrapper：
-        每个非标准引擎配一个 wrapper，就是回到 GSV 那个坑
-        两套实现迟早分叉。
-
-     收的规则（据 example.py 的官方用法反推）：
-      - 每个 item 是 dict，取 `tts_speech`（torch tensor）与 `sample_rate`
-      - 有几块就 torch.cat 起来（CosyVoice 的非流式路径只 yield 一块，
-        但  不假设「只有一块」：上游改了就静默截断）
-      - 采样率取自第一块，不信 item 之间的自相矛盾（那说明上游坏了）
-      - 落盘用标准库 `wave` + 手写 int16， 不 import torchaudio
-        宿主那条纪律是「只用标准库」（这个进程跑在引擎自己的 venv 里），
-        而 torchaudio 有没有装、版本对不对，宿主说了不算。
+     收的规则：
+      - 每个 item 是 dict，取 `tts_speech`（torch tensor 或数值序列）
+      - 有几块就拼几块，不假设「只有一块」：上游改了就静默截断
+      - 采样率按这个顺序取，取到即停：
+          1) item 自带的 sample_rate（各块必须一致，不一致说明上游坏了，拼起来会变调）
+          2) fallbacks：名片声明 > 引擎对象自述 > 名片能力段（见 Engine._generator_rate_fallbacks）
+          3) GENERATOR_FALLBACK_RATE，来源记为 "fallback"
+      - 落盘用标准库 `wave` + 手写 int16，不 import torchaudio：
+        宿主只用标准库（这个进程跑在引擎自己的 venv 里，torchaudio 装没装宿主说了不算）。
     """
     import array
     chunks = []
-    # 名片声明的采样率（call.generator_sample_rate）。 可以是 None
-    # 那就只认 item 里给的，一路都没有时报错（见下）。
-    declared_rate = sample_rate
-    rate = None
+    item_rates = []
     for item in result:
         if not isinstance(item, dict):
             raise RuntimeError(
@@ -1081,34 +1142,23 @@ def _collect_generator(result, sample_rate, call_desc):
             raise RuntimeError(
                 "%s 吐出来的 item 里没有 tts_speech（键有：%s）"
                 % (call_desc, ", ".join(sorted(item)) or "空"))
-        # 采样率可以从两处来，都不给才算缺：
-        # 1) item 里的 sample_rate：有些引擎每块都带；
-        # 2) 名片里的 call.generator_sample_rate：有些（[实测] CosyVoice2）
-        # 把采样率放在模型对象上，yield 出来的 dict 里压根没这个键。
-        # 只认 1) 会让「一整段合成成功的音频」在最后报
-        # 「没给过 sample_rate」：而答案一直在名片里。
-        r = item.get("sample_rate")
-        if r is None:
-            r = declared_rate          # 名片声明的（可能也是 None）
-        if r is None:
-            if rate is None:
-                # 一路都没有 ⇒ 响亮地失败，而不是默默塞一个 16000
-                # （那个会得到变调的音频，且不报错）
+        r = _positive_rate(item.get("sample_rate"))
+        if r is not None:
+            if item_rates and r != item_rates[0]:
                 raise RuntimeError(
-                    "%s 既没在 item 里给 sample_rate，名片也没写 "
-                    "call.generator_sample_rate：采样率猜错会得到变调的音频"
-                    % call_desc)
-        elif rate is None:
-            rate = r
-        elif r != rate:
-            raise RuntimeError(
-                "%s 中途换了采样率（%s → %s）：拼起来会变调"
-                % (call_desc, rate, r))
+                    "%s 中途换了采样率（%s → %s）：拼起来会变调"
+                    % (call_desc, item_rates[0], r))
+            item_rates.append(r)
         chunks.append(speech)
     if not chunks:
         raise RuntimeError("%s 一个字节都没吐（生成器是空的）" % call_desc)
-    if rate is None:
-        raise RuntimeError("%s 没给过 sample_rate" % call_desc)
+
+    if item_rates:
+        rate, source = item_rates[0], "item"
+    elif fallbacks:
+        rate, source = fallbacks[0]
+    else:
+        rate, source = GENERATOR_FALLBACK_RATE, "fallback"
 
     try:
         import torch
@@ -1139,7 +1189,7 @@ def _collect_generator(result, sample_rate, call_desc):
         w.setsampwidth(2)
         w.setframerate(int(rate))
         w.writeframes(data.tobytes())
-    return buf.getvalue()
+    return buf.getvalue(), int(rate), source
 
 
 def _declared_device(call):
@@ -1318,6 +1368,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Engine", prof["id"])
         self.send_header("X-Sample-Rate", str(meta.get("sample_rate", "")))
+        # 采样率取自哪里（item / manifest:... / engine.<属性> / fallback）。fallback 表示是猜的。
+        if meta.get("sample_rate_source"):
+            self.send_header("X-Sample-Rate-Source", str(meta["sample_rate_source"]))
         self.send_header("X-Infer-Seconds", str(meta.get("infer_seconds", "")))
         # 让「seed 到底生效没有」在 HTTP 层可见。空值就是没生效。
         self.send_header("X-Seed-Applied", str(meta.get("seed_applied") or ""))

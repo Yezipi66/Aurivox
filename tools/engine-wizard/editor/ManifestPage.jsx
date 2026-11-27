@@ -243,12 +243,13 @@ export default function ManifestPage ({
         : computeCliFill(pickedParams, callNow, bindCands, entryPick, id, declareHints, files, pickedPositionals))
       const result = fillFor(latest.call || null)
       // 生成器方法由扫描定返回方式，但采样率来自引擎配置，静态读不到（有些引擎把它
-      //   写在构造时的 configs 里）。这里只说清要填哪一格，不替人猜一个数。
+      //   写在构造时的 configs 里）。不填也能跑：宿主运行时自己找，找不到按兜底值写出并标明。
+      //   这里只说清这一格的作用，不替人猜一个数。
       const entryPicked = withPythonEntryFromScan(result ? result.call : (latest.call || null), j.python_entries, j.python_entry_suggested)
       if (entryPicked && entryPicked.returns === 'generator' && !entryPicked.generator_sample_rate) {
         const note = {
-          en: 'This method yields chunks, so the return mode is set to generator. Fill call.generator_sample_rate (Hz) under engine settings: without it the host refuses to guess a sample rate.',
-          zh: '这个方法逐块产出，返回方式已设为 generator。请在引擎配置里填 call.generator_sample_rate（赫兹）：不填时宿主拒绝猜采样率。',
+          en: 'This method yields chunks, so the return mode is set to generator. If you know the output sample rate, fill call.generator_sample_rate (Hz) under engine settings. Without it the host looks for the rate in each chunk, on the engine object, and in capabilities.output_sample_rate; when none is found it writes the audio at a fallback rate and reports that the rate was assumed.',
+          zh: '这个方法逐块产出，返回方式已设为 generator。已知输出采样率时，请在引擎配置里填 call.generator_sample_rate（赫兹）。不填时宿主依次从每块产出、引擎对象与 capabilities.output_sample_rate 读取；都读不到时按兜底采样率写出，并标明该采样率为推定值。',
         }
         setScan((prev) => (prev ? { ...prev, notes: [...(prev.notes || []), note] } : prev))
       }

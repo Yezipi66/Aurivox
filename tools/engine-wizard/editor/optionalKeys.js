@@ -79,7 +79,7 @@ export const OPTIONAL_KEYS = [
   //   两处各列一份选项时已经分叉过一次：那边缺 bytes / generator，这边缺 dir。
   { path: 'call.generator_sample_rate', kind: 'number', when: (m) => get(m, 'call.returns') === 'generator',
     en: 'Generator sample rate (Hz)', zh: '生成器采样率（Hz）',
-    fallbackEn: 'required for generator output', fallbackZh: '生成器形态必填' },
+    fallbackEn: 'read at run time from the chunks or the engine object', fallbackZh: '运行时从每块产出或引擎对象读取' },
   { path: 'runtime.args', kind: 'list',
     en: 'Extra start arguments', zh: '额外启动参数',
     fallbackEn: 'shared host: --profile-json / --host / --port', fallbackZh: '通用宿主默认 --profile-json / --host / --port' },
