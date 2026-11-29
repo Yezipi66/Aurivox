@@ -710,7 +710,10 @@ class Engine(object):
             self.ready = True
             _status("%s ready in %ss on %s\n"
                     % (BANNER, self.load_seconds, self.device))
-        except Exception:
+        # SystemExit 也要接住：上游在 import 或构造时调 sys.exit()（缺依赖时自己下载失败就退出，
+        #   spacy.cli.download 在没有 pip 的环境里就是这样），不接的话宿主跟着退出，
+        #   平台只看到连接断了，看不到上游说了什么。
+        except (Exception, SystemExit):
             self.error = traceback.format_exc()
             self.load_seconds = round(time.time() - t0, 2)
             sys.stderr.write("%s LOAD FAILED after %ss\n%s\n"
@@ -1349,7 +1352,9 @@ class Handler(BaseHTTPRequestHandler):
                 data, meta = eng.synthesize(text, ref, call_params, seed=seed,
                                             method_cfg=method_cfg, ref_text=ref_text)
                 eng.served += 1
-            except Exception:
+            # SystemExit 同加载段：上游推理途中 sys.exit() 时照样回 500 带 traceback，
+            #   请求不会变成一条没有回应的断连。
+            except (Exception, SystemExit):
                 tb = traceback.format_exc()
                 sys.stderr.write("%s INFER FAILED\n%s\n" % (BANNER, tb))
                 self._fail(500, "%s inference failed" % prof["id"], traceback=tb)
