@@ -52,6 +52,8 @@ function extractDownloadCommands (markdown) {
     // 原样就等于把目录写死成上游随手取的名字。拆成「工具 / 模型 / 目标目录」三段。
     const parts = parseDownloadCmd(cmd, contextOf(markdown, blocks, m.index))
     if (!parts) continue
+    // 行号只为了告诉人这条命令在文档的哪一行，判它可信不可信由人自己看：平台不排它的序。
+    parts.line = markdown.slice(0, m.index).split('\n').length
     OUT.push(parts)
   }
   return OUT
@@ -95,8 +97,15 @@ function extractRepoLinks (markdown) {
     const key = `${tool}|${repo.toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
+    // 这条链接只是「文档正文里提到过」，不是下载命令：唯一能交出去的证据是它在
+    //   文档哪一行、周围写的是什么。判它像不像权重仓库由人自己看这句话，平台不判。
+    const line = markdown.slice(0, m.index).split('\n').length
+    const lineStart = markdown.lastIndexOf('\n', m.index) + 1
+    const lineEnd = markdown.indexOf('\n', m.index)
+    const context = markdown.slice(lineStart, lineEnd < 0 ? markdown.length : lineEnd).trim().slice(0, 160)
     out.push({ tool, repo,
-      url: tool === 'hf' ? `https://huggingface.co/${repo}` : `https://modelscope.cn/models/${repo}` })
+      url: tool === 'hf' ? `https://huggingface.co/${repo}` : `https://modelscope.cn/models/${repo}`,
+      line, context })
   }
   return out
 }
@@ -1379,7 +1388,7 @@ function scriptRepoRows (dir) {
     const key = tool + '|' + c.repo
     if (seen.has(key)) continue
     seen.add(key)
-    out.push({ tool, repo: c.repo, file: c.where, line: null })
+    out.push({ tool, repo: c.repo, file: c.where, line: c.line || null })
   }
   return out
 }
@@ -1442,10 +1451,11 @@ const DOWNLOAD_CALL_RE = /\b([A-Za-z_][\w]*download[\w]*)\s*\(/g
 function scanScriptDownloadCommands (dir) {
   const out = []
   const seen = new Set()
-  const push = (e, where) => {
+  const push = (e, where, line) => {
     if (!e || !e.repo || seen.has(e.raw)) return
     seen.add(e.raw)
-    out.push({ ...e, where })
+    // 行号与 README 下载命令同一个意思：只是证据，不是平台替人判定的「这条才对」。
+    out.push({ ...e, where, line: Number.isInteger(line) ? line : (e.line || null) })
   }
   // README：上游教使用者怎么下的命令块
   for (const f of ['README.md', 'readme.md', 'README.MD']) {
@@ -1483,7 +1493,8 @@ function scanScriptDownloadCommands (dir) {
       if (!lib) continue
       const frag = text.slice(m.index, Math.min(text.length, m.index + 400))
       const cmd = parseDownloadCmd(frag, text)
-      if (cmd) push({ ...cmd, lib, name }, rel)
+      const at = text.slice(0, m.index).split('\n').length
+      if (cmd) push({ ...cmd, lib, name }, rel, at)
     }
   }
   return out
@@ -2141,6 +2152,9 @@ function handleDownloadFile (req, res) {
       send('progress', snap)
     }, undefined, dl.signal, { token, overwrite }).then((r) => {
       dl.release()
+      // 逐个文件下载也要固化下载记录：只有整仓入口写过记录，权重能被找到
+      //   就只剩「碰巧落在约定目录」这一条路（记录 > 名片遗留 > 约定）。
+      if (r && r.ok) writeDownloadSnapshot(root, id)
       send('done', r)
       res.end()
     }).catch((e) => {
@@ -2250,6 +2264,8 @@ function handleDownloadUrl (req, res) {
           dl.release()
           if (finished) return
           finished = true
+          // 直链下载同上：写盘成功才固化记录。
+          if (r && r.ok) writeDownloadSnapshot(root, id)
           send('done', r)
           res.end()
         })
@@ -3634,7 +3650,7 @@ module.exports = {
   //   让守卫测试能直接验证「拆成三段 + 不猜」。
   extractDownloadCommands, extractRepoLinks, parseDownloadCmd, snapshotSourceOf,
   buildEngineDownloadEntries, expandEngineArgv, scanEngineScriptCandidates, scanRuntimeDownloads,
-  runtimeRepoRows,
+  runtimeRepoRows, scriptRepoRows, scanScriptDownloadCommands,
   // 导给守卫测试：包名兜底链的两个函数。packageDirsFromEntries 是纯函数可直接验，
   //   listPackageDirs 走网络，只验它「三个分支都失败时返回空数组、不打 refute」。
   packageDirsFromEntries, listPackageDirs,

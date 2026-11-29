@@ -378,16 +378,23 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
   //   平台仍不判断哪个链接装的是权重：逐条可移除，也不替人自动下载。
   const [pastedRepos, setPastedRepos] = React.useState([])
   const [removedLinks, setRemovedLinks] = React.useState([])
-  const linkCmd = (l) => ({ tool: l.tool, repo: l.repo, dir: null, subdir: l.subdir || '', raw: l.url, from: 'link' })
+  const linkCmd = (l) => ({ tool: l.tool, repo: l.repo, dir: null, subdir: l.subdir || '', raw: l.url, from: 'link',
+    // 这条链接唯一的证据：在文档第几行、周围写的是什么。平台不判它是不是权重仓库，
+    //   这两样只是给人看的，判断留给人。
+    line: l.line || null, context: l.context || null })
   const keepLink = (l) => !removedLinks.includes(`${l.tool}|${l.repo}`)
+  // 顺序即「证据强弱」从强到弱：命令能直接跑最强；源码里的仓库有文件+行号次强；
+  //   文档正文提到的链接最弱（平台认不出它是不是权重），排在最后，不是因为不重要，
+  //   是因为证据最少的放前面会让人误以为它更可信。
   const upstreamCmds = [
     ...((probe && probe.downloader_cmds) || []),
-    ...[...repoLinks, ...pastedRepos].filter(keepLink).map(linkCmd),
     // 引擎源码里扫到的仓库走同一条路：它不是「入口」，没有现成命令，
     //   但可以列文件、可以按文件下载，因此进这一栏而不是待在说明文字里。
     ...runtimeRepos.map((r) => ({
       tool: r.tool || 'hf', repo: r.repo, dir: null, subdir: '', raw: '', from: 'runtime',
+      file: r.file || null, line: r.line || null,
     })),
+    ...[...repoLinks, ...pastedRepos].filter(keepLink).map(linkCmd),
   ]
 
   // 引擎自带的东西有两类：可执行的下载命令，以及源码里写明的权重仓库。
@@ -1327,6 +1334,28 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                               : (f.repo || t('(unknown)', '（未知）'))}
                           </strong>
                           {f.subdir ? <span className="field-hint" style={{ marginLeft: 6 }}>{f.subdir}/</span> : null}
+                          {/* 这条仓库从哪里来的证据：平台不判断它是不是权重，只说出处，由人自己看。
+                              文件+行号最实：源码里扫到的、文档命令里带的都有。文档正文提到的链接
+                              只有「第几行写了什么」，没有文件归属，口径不同不能混写成同一句话。 */}
+                          {c.file ? (
+                            <span className="field-hint" style={{ marginLeft: 6 }}
+                              title={t('Where this was read from', '从哪里读到的')}>
+                              {c.file}{c.line ? `:${c.line}` : ''}
+                            </span>
+                          ) : c.from !== 'link' && c.line ? (
+                            <span className="field-hint" style={{ marginLeft: 6 }}
+                              title={t('Line in the upstream docs', '上游文档里的行号')}>
+                              {(c.from || '').startsWith('docs/') || c.from === 'install.md'
+                                ? c.from : t('README', 'README')}:{c.line}
+                            </span>
+                          ) : c.from === 'link' && c.context ? (
+                            <span className="field-hint" style={{ marginLeft: 6 }}
+                              title={t('Only a link mentioned in the docs; the platform cannot tell if it holds weights',
+                                '只是文档正文提到的链接，平台看不出它是不是权重仓库')}>
+                              {t('Mentioned in the docs: ', '文档提到：')}
+                              {c.context.length > 60 ? c.context.slice(0, 60) + '…' : c.context}
+                            </span>
+                          ) : null}
                         </td>
                         <td>
                           {pickable ? (
