@@ -28,7 +28,14 @@ export function readEntry (manifest) {
   if (call.kind === 'python' || typeof call.module === 'string') {
     return { target: 'module', kind: 'module', value: typeof call.module === 'string' ? call.module : '' }
   }
-  return { target: 'argv', kind: 'module', value: '' }
+  // 名片形态不明确（没写 kind，argv 里也没有 -m / .py）：这里不能自己另起一套
+  // 判法，callKindOf() 才是「这是哪种形态」唯一的口径（EntryChoice 的形态徽标、
+  // kindSlot 下拉都读它）。原先这里恒定按 'argv' 收口：新引擎第一次在这一格打字，
+  // 写的就是 call.argv，而 call.argv 一旦非空，callKindOf() 会把它判成 'cli'，
+  // 形态徽标明明显示着「python」，打完字却悄悄变成「cli」，人没碰过那个下拉。
+  return callKindOf(manifest) === 'python'
+    ? { target: 'module', kind: 'module', value: '' }
+    : { target: 'argv', kind: 'module', value: '' }
 }
 
 /** 输入框里显示的值：名片里写的那个入口，占位符不算填过。 */

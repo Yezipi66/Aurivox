@@ -255,3 +255,34 @@ test('已经是开关或参数名的绑定不会再被改一遍', () => {
   const cli = withCallKind({ call: { kind: 'python', bind: { text: 'tts_text' } } }, 'cli')
   assert.strictEqual(cli.call.bind.text, '--tts-text')
 })
+
+// 名片形态不明确时（新引擎、call 还是空对象）：readEntry() 的收口判据必须跟
+//   callKindOf() 一致——这两份都在回答「这台引擎是哪种形态」，各写一套就会出现
+//   「形态徽标显示 python，往入口格打字却把 call.argv 写出来了，callKindOf() 据此
+//   又判成 cli」这种用户没碰过形态下拉、形态却自己换了的怪事。
+test('⭐ 名片形态不明确时，入口格按 callKindOf() 的结论收口（不是自己另起一套）', () => {
+  const blank = { id: 'demo', label: 'Demo', call: {} }
+  assert.strictEqual(callKindOf(blank), 'python', '空 call 按既有口径应判成 python')
+  assert.deepStrictEqual(readEntry(blank), { target: 'module', kind: 'module', value: '' },
+    '⛔ readEntry 判成了 argv（cli 形态），与 callKindOf 的结论不一致')
+
+  const next = writeEntry(blank, 'kittenml', [], 'demo')
+  assert.strictEqual(next.call.module, 'kittenml',
+    '⛔ 写进了 call.argv，不是 call.module：形态徽标显示 python，这里却按 cli 写')
+  assert.strictEqual(next.call.argv, undefined, '不该多出一个 argv 字段')
+  assert.strictEqual(callKindOf(next), 'python',
+    '⛔ 打完字形态被悄悄换成了 cli：用户没碰过形态下拉')
+})
+
+test('名片显式写了 cli 形态、但还没定入口：入口格仍然收口到 argv（不是改这条判据）', () => {
+  const m = { id: 'demo', label: 'Demo', call: { kind: 'cli' } }
+  assert.strictEqual(callKindOf(m), 'cli')
+  assert.deepStrictEqual(readEntry(m), { target: 'argv', kind: 'module', value: '' })
+  const next = writeEntry(m, 'pkg.cli', [], 'demo')
+  assert.deepStrictEqual(next.call.argv, ['{engine_python}', '-m', 'pkg.cli'])
+})
+
+test('名片已经声明了 call.module：原有行为不受这次改动影响', () => {
+  const m = { id: 'demo', label: 'Demo', call: { module: 'kittenml.model' } }
+  assert.deepStrictEqual(readEntry(m), { target: 'module', kind: 'module', value: 'kittenml.model' })
+})

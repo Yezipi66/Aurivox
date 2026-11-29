@@ -66,13 +66,32 @@ export function Select({
   const current = isControlled ? value : internal
   const curNorm = norm(current)
 
+  // 可打字的菜单按当前打的字过滤：候选再多，打两三个字就该只剩匹配的那几条。
+  //   不打字（curNorm 为空）时不过滤，仍是全量清单，这是打开菜单先看一眼全貌的路。
+  //   按值与显示文字两处都匹配：候选的 value 常是模块名/文件路径，label 可能带后缀
+  //   （「(suggested)」之类），人记得哪一半都该搜得到。
+  const visibleOptions = (editable && curNorm)
+    ? options.filter((o) => {
+      const n = curNorm.toLowerCase()
+      return norm(o.value).toLowerCase().includes(n)
+        || nodeText(o.label).toLowerCase().includes(n)
+    })
+    : options
+
   const selectedIdx = options.findIndex((o) => norm(o.value) === curNorm)
   const selected = selectedIdx >= 0 ? options[selectedIdx] : null
   const displayLabel = selected ? selected.label : (placeholder ?? '')
 
   const [open, setOpen] = useState(false)
-  const [hi, setHi] = useState(selectedIdx >= 0 ? selectedIdx : 0)
+  const visSelectedIdx = visibleOptions.findIndex((o) => norm(o.value) === curNorm)
+  const [hi, setHi] = useState(visSelectedIdx >= 0 ? visSelectedIdx : 0)
   const [pos, setPos] = useState(null)
+  // 可编辑形态专用：有没有真的用方向键挪过高亮项。
+  //   菜单展开着的时候打字不会跟着移动高亮：高亮还停在打开那一刻的位置
+  //   （通常是当前选中项或第一项）。如果 Enter 不分青红皂白地提交 hi，
+  //   打完字按回车选中的就是那个没动过的高亮项，不是刚打的字。
+  //   这面旗子只在「真正按过方向键」时为真；打字、重新打开菜单都会把它放倒。
+  const navigatedRef = useRef(false)
 
   const triggerRef = useRef(null)
   const inputRef = useRef(null)
@@ -112,20 +131,20 @@ export function Select({
   }, [])
 
   const firstEnabled = () => {
-    for (let i = 0; i < options.length; i++) if (!options[i].disabled) return i
+    for (let i = 0; i < visibleOptions.length; i++) if (!visibleOptions[i].disabled) return i
     return 0
   }
   const lastEnabled = () => {
-    for (let i = options.length - 1; i >= 0; i--) if (!options[i].disabled) return i
-    return options.length - 1
+    for (let i = visibleOptions.length - 1; i >= 0; i--) if (!visibleOptions[i].disabled) return i
+    return visibleOptions.length - 1
   }
   const nextEnabled = (from, dir) => {
-    const n = options.length
+    const n = visibleOptions.length
     if (n === 0) return -1
     let i = from
     for (let step = 0; step < n; step++) {
       i = (i + dir + n) % n
-      if (!options[i].disabled) return i
+      if (!visibleOptions[i].disabled) return i
     }
     return from
   }
@@ -133,9 +152,10 @@ export function Select({
   const openMenu = useCallback(() => {
     if (disabled) return
     computePos()
-    setHi(selectedIdx >= 0 ? selectedIdx : firstEnabled())
+    navigatedRef.current = false
+    setHi(visSelectedIdx >= 0 ? visSelectedIdx : firstEnabled())
     setOpen(true)
-  }, [disabled, computePos, selectedIdx]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [disabled, computePos, visSelectedIdx]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 值往外走只有一个口：受控时由调用方持有，非受控时自己记一份。
   const emit = useCallback((next) => {
@@ -172,6 +192,17 @@ export function Select({
     }
   }, [open, computePos])
 
+  // 打字把候选过滤小了之后，高亮要跟着落回新清单里的第一条：旧的 hi 是按过滤前的
+  //   下标记的，过滤之后这个下标可能落在一个完全不同的行上，甚至越界。
+  //   真在用方向键挑选时不要插手（navigatedRef.current 为真），
+  //   那是人在选，不是刚打完字；打字那一刻 navigatedRef 已经被 onChange 放倒。
+  useEffect(() => {
+    if (!open || !editable) return
+    if (navigatedRef.current) return
+    setHi(visSelectedIdx >= 0 ? visSelectedIdx : firstEnabled())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [curNorm, open, editable])
+
   // 让高亮的那一项保持在可视区域内。
   useEffect(() => {
     if (!open || !menuRef.current) return
@@ -205,18 +236,25 @@ export function Select({
       return
     }
     switch (e.key) {
-      case 'ArrowDown': e.preventDefault(); setHi((h) => nextEnabled(h, 1)); break
-      case 'ArrowUp': e.preventDefault(); setHi((h) => nextEnabled(h, -1)); break
+      case 'ArrowDown': e.preventDefault(); navigatedRef.current = true; setHi((h) => nextEnabled(h, 1)); break
+      case 'ArrowUp': e.preventDefault(); navigatedRef.current = true; setHi((h) => nextEnabled(h, -1)); break
       case 'Home':
         if (!editable) { e.preventDefault(); setHi(firstEnabled()) }
         break
       case 'End':
         if (!editable) { e.preventDefault(); setHi(lastEnabled()) }
         break
-      case 'Enter': e.preventDefault(); commit(options[hi]); break
+      case 'Enter':
+        e.preventDefault()
+        // 可编辑形态：没真按过方向键就不提交高亮项。输入框里打的字已经通过
+        //   onChange 原样交给调用方了，回车在这里只是收起菜单、确认那份输入。
+        //   方向键挪过的话，那才是人在候选里点名要选这一项，提交它。
+        if (editable && !navigatedRef.current) { setOpen(false); focusTrigger(); break }
+        commit(visibleOptions[hi])
+        break
       case ' ':
         if (editable) break
-        e.preventDefault(); commit(options[hi]); break
+        e.preventDefault(); commit(visibleOptions[hi]); break
       case 'Escape': e.preventDefault(); setOpen(false); focusTrigger(); break
       case 'Tab': setOpen(false); break
       default:
@@ -241,18 +279,18 @@ export function Select({
         ...(pos.placement === 'down' ? { top: pos.top } : { bottom: pos.bottom }),
       }}
     >
-      {options.map((o, i) => (
+      {visibleOptions.map((o, i) => (
         <div
           key={i}
           data-idx={i}
           role="option"
-          aria-selected={i === selectedIdx}
+          aria-selected={i === visSelectedIdx}
           aria-disabled={o.disabled || undefined}
           title={o.title}
           className={
             'ui-select-option'
             + (i === hi ? ' is-active' : '')
-            + (i === selectedIdx ? ' is-selected' : '')
+            + (i === visSelectedIdx ? ' is-selected' : '')
             + (o.disabled ? ' is-disabled' : '')
           }
           onMouseEnter={() => { if (!o.disabled) setHi(i) }}
@@ -262,7 +300,12 @@ export function Select({
           {o.label}
         </div>
       ))}
-      {options.length === 0 && <div className="ui-select-option is-disabled">—</div>}
+      {visibleOptions.length === 0 && (
+        // 两种空是两件事：候选本来就是空的，与候选存在、只是打的字没有一条匹配。
+        //   这个组件没有 t()（纯展示层，文案由调用方传），不能在这里新造一句英文
+        //   文案。继续用同一个占位符：改打的字就有候选，空清单本身已经说明情况。
+        <div className="ui-select-option is-disabled">—</div>
+      )}
     </div>,
     document.body
   ) : null
@@ -290,7 +333,12 @@ export function Select({
             aria-autocomplete="list"
             aria-expanded={open}
             aria-haspopup="listbox"
-            onChange={(e) => emit(e.target.value)}
+            onChange={(e) => {
+              // 打字之后，上一次方向键挪的高亮就不作数了：接下来的 Enter 要确认
+              // 刚打的字，不能提交一个已经与当前输入脱节的候选项。
+              navigatedRef.current = false
+              emit(e.target.value)
+            }}
             onKeyDown={onKeyDown}
           />
           <button type="button" tabIndex={-1} disabled={disabled}
