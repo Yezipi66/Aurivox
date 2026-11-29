@@ -541,6 +541,9 @@ function platformPythonAbs (root, opts = {}) {
  *     没声明就用平台基座版本号。给版本号而不是路径 ⇒ 本机没有那个版本时，
  *     uv 会自己下载一个（3.10 / 3.11.13 / 3.12 都拉得下来）。
  *
+ * 新环境带 --seed（装上 pip）：有的上游在运行时自己装包（spacy.cli.download 走 pip），
+ *   uv 建的环境默认没有 pip，那一步会以「No package installer found」退出。
+ *
  * 返回 {argv, python, venvDir, skipIfExists, pythonVersion, pythonVersionSource}：
  * argv 是建环境的命令，python 是跑 uv 的解释器路径，venvDir 是环境目录，
  * skipIfExists 表示环境已存在时跳过这一步。
@@ -572,7 +575,7 @@ function buildVenvStep (root, id, override) {
   //   （平台 venv → PATH），这里与它同一口径；否则计划阶段报「找不到 uv」、执行期却找得到。
   if (!uvPy && uvOnPath()) {
     return {
-      argv: ['uv', 'venv', venvDir, '--python', wantVersion, '--no-project'],
+      argv: ['uv', 'venv', venvDir, '--python', wantVersion, '--no-project', '--seed'],
       python: null,
       venvDir,
       skipIfExists: true,
@@ -595,7 +598,7 @@ function buildVenvStep (root, id, override) {
     }
   }
   return {
-    argv: [uvPy, '-m', 'uv', 'venv', venvDir, '--python', wantVersion, '--no-project'],
+    argv: [uvPy, '-m', 'uv', 'venv', venvDir, '--python', wantVersion, '--no-project', '--seed'],
     python: uvPy,
     venvDir,
     skipIfExists: true,

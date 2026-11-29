@@ -207,6 +207,9 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload }) 
   //   声明只说明「这一族能跑」，不保证依赖在每一档都有 wheel：spacy 这类钉死版本的包
   //   就没有 3.13 的轮子，声明却写着 <3.14。所以这一格必须能改。
   const [pythonVersion, setPythonVersion] = React.useState(saved?.pythonVersion || '')
+  // 额外安装的包：[{name, version}]。包名必填、版本选填；写错不拦，装不上由 uv 报。
+  //   为空的行（还没填包名）不发给后端。
+  const [extraPackages, setExtraPackages] = React.useState(saved?.extraPackages || [])
   // 取消函数（run() 里挂上，finally 里摘掉）。用 ref 不用 state：
   //   它是「这一次执行」的动作，不是界面状态，进了 state 会触发多余渲染。
   const cancelRef = React.useRef(null)
@@ -222,8 +225,9 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload }) 
       //   改了文案之后页面上还是旧的错，看不出到底改没改。
       depsResult: result && result.ok ? result : null, depsPreview: preview, depsProgress: progress, skipped,
       upgradeTorch, torchSuggestion: suggestion, versionOverrides, pythonVersion,
+      extraPackages,
     })
-  }, [targetId, url, plan, showNormal, backend, unlocked, result, preview, progress, skipped, upgradeTorch, suggestion, versionOverrides, pythonVersion])
+  }, [targetId, url, plan, showNormal, backend, unlocked, result, preview, progress, skipped, upgradeTorch, suggestion, versionOverrides, pythonVersion, extraPackages])
 
   const isSkipped = (spec) => skipped.includes(pkgName(spec))
   const toggleSkip = (spec) => {
@@ -354,6 +358,7 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload }) 
         torchSuggestion: useUpgrade ? null : suggestionRef.current,
         versionOverrides,
         pythonVersion: pythonVersion || undefined,
+        extraPackages: filledExtras(extraPackages),
       }),
     }).then((r) => r.json())
       .then((j) => {
@@ -366,7 +371,7 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload }) 
       })
       .catch(() => { if (alive) setPreview(null) })
     return () => { alive = false }
-  }, [targetId, backend, skipped.join('\n'), upgradeTorch, JSON.stringify(versionOverrides), pythonVersion])
+  }, [targetId, backend, skipped.join('\n'), upgradeTorch, JSON.stringify(versionOverrides), pythonVersion, JSON.stringify(filledExtras(extraPackages))])
   const canSkip = !(preview && preview.choices && preview.choices.supported === false)
 
   // 下拉里能选的版本 = 预览给的池子 + 失败时解析出的「这个依赖支持哪几档」。
@@ -408,6 +413,7 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload }) 
           torchSuggestion: opts.torchSuggestion || null,
           versionOverrides,
           pythonVersion: pythonVersion || undefined,
+          extraPackages: filledExtras(extraPackages),
         }),
       })
       if (!resp.ok) { setResult({ ok: false, error: 'HTTP ' + resp.status }); return }
@@ -701,6 +707,12 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload }) 
                         '引擎没有声明 Python 版本，按平台基座版本。')}
                   </p>
                 </div>
+              )}
+
+              {/* 额外安装的包：同属配置，排在 Python 版本之后。 */}
+              {preview && preview.ok && (
+                <ExtraPackages rows={extraPackages} onChange={setExtraPackages}
+                  report={preview.extraPackages} t={t} disabled={busy} />
               )}
 
             </div>
@@ -1338,6 +1350,68 @@ function VersionSelect ({ name, version, onChange, t, disabled, onCancelEdit }) 
         ×
       </button>
     </span>
+  )
+}
+
+// 只把填了包名的行发给后端：正在填的空行不算一条。
+function filledExtras (rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .map((r) => ({ name: String((r && r.name) || '').trim(), version: String((r && r.version) || '').trim() }))
+    .filter((r) => r.name)
+}
+
+/**
+ * 额外安装的包：每行一个包名，版本选填。
+ *   rows 是 [{name, version}]；report 是计划里的 extraPackages（会装哪些、哪些被拦、为什么）。
+ *   包名写错不拦：装不上时 uv 的报错在下面的执行结果里原样显示。
+ */
+function ExtraPackages ({ rows, onChange, report, t, disabled }) {
+  const list = Array.isArray(rows) ? rows : []
+  const set = (i, key, v) => onChange(list.map((r, j) => (j === i ? { ...r, [key]: v } : r)))
+  const remove = (i) => onChange(list.filter((_, j) => j !== i))
+  const add = () => onChange([...list, { name: '', version: '' }])
+  const rejected = (report && report.rejected) || []
+  return (
+    <div className="field" style={{ margin: 0 }}>
+      <label className="field-label">{t('Extra packages', '额外安装的包')}</label>
+      {list.map((r, i) => (
+        <div key={i} className="pkg-row" style={{ display: 'flex', gap: 'var(--sp-6)', alignItems: 'center' }}>
+          <input className="control" type="text" value={r.name || ''}
+            placeholder={t('Package name', '包名')}
+            aria-label={t(`Package name, row ${i + 1}`, `第 ${i + 1} 行的包名`)}
+            disabled={disabled}
+            onChange={(e) => set(i, 'name', e.target.value)} />
+          <input className="control" type="text" value={r.version || ''}
+            placeholder={t('Version (optional)', '版本（选填）')}
+            aria-label={t(`Version, row ${i + 1}`, `第 ${i + 1} 行的版本`)}
+            disabled={disabled}
+            onChange={(e) => set(i, 'version', e.target.value)} />
+          <button type="button" className="btn btn-sm" disabled={disabled} onClick={() => remove(i)}>
+            {t('Remove', '移除')}
+          </button>
+        </div>
+      ))}
+      <div>
+        <button type="button" className="btn btn-sm" disabled={disabled} onClick={add}>
+          {t('Add a package', '添加一个包')}
+        </button>
+      </div>
+      {rejected.map((r, i) => (
+        <p key={'rej' + i} className="pf-warn" style={{ marginTop: 'var(--sp-6)' }}>
+          {t(r.why, r.whyZh)}
+        </p>
+      ))}
+      {report && report.unsupported && (
+        <p className="pf-warn" style={{ marginTop: 'var(--sp-6)' }}>
+          {t('This engine installs through conda; extra packages are only added to environments the platform creates with uv.',
+            '这台引擎走 conda 安装；额外的包只加进平台用 uv 建的环境。')}
+        </p>
+      )}
+      <p className="field-hint" style={{ marginTop: 'var(--sp-6)' }}>
+        {t('Installed last, into this engine\'s own environment. If a name is wrong, uv reports it in the result below.',
+          '最后安装，装进这台引擎自己的环境。包名写错时，uv 的报错会显示在下面的执行结果里。')}
+      </p>
+    </div>
   )
 }
 

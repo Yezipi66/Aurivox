@@ -1020,6 +1020,9 @@ function handleEnv (req, res) {
       //   声明只说明「这一族能跑」，不保证依赖有对应 wheel，所以这一格要能改。
       pythonVersion: (typeof body.pythonVersion === 'string' && body.pythonVersion.trim())
         ? body.pythonVersion.trim() : undefined,
+      // 使用者额外填写的包：[{name, version?}]。包名写错不拦，uv 装不上时原样报。
+      //   规整与拼命令在 extraPackages.js，这里只搬运。
+      extraPackages: Array.isArray(body.extraPackages) ? body.extraPackages : [],
       // root 与其他端点同一口径：给了就用，没给走 projectRoot()。
       //   测试与夹具需要它（测试不许写真仓库的 engines/）。
       root: body.root,

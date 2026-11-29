@@ -31,6 +31,7 @@ const {
   markPartialVenv,
 } = require('./envDetect')
 const { stepArtifactExists } = require('./envProgress')
+const { normalizeExtraPackages } = require('./extraPackages')
 const {
   uvCacheDirFor,
 } = require(
@@ -169,7 +170,7 @@ function withSyncPython (argv, version) {
   return [...argv, '--python', String(version)]
 }
 
-function buildSteps ({ argv, cwdRel, alt, venv, sync, targetPython, altPython, specs, specNames }) {
+function buildSteps ({ argv, cwdRel, alt, venv, sync, targetPython, altPython, specs, specNames, extras }) {
   const steps = []
   if (venv && Array.isArray(venv.argv)) {
     steps.push({
@@ -208,6 +209,20 @@ function buildSteps ({ argv, cwdRel, alt, venv, sync, targetPython, altPython, s
       why: 'Install the Torch build matching this machine backend, '
         + 'into this engine\'s own environment.',
       whyZh: '把本机后端对应的 Torch 装进该引擎自己的环境。',
+    })
+  }
+  // 额外安装的包：排在最后，上游清单与 Torch 先装好；写错的包名由 uv 报错，原样带回。
+  //   装进引擎自己的环境：sync 路线的 targetPython 是 null，这里用 altPython（同一个 .venv）。
+  if (extras && extras.specs.length) {
+    steps.push({
+      kind: 'env',
+      argv: withTargetPython(['uv', 'pip', 'install', ...extras.specs], altPython || targetPython),
+      cwd: cwdRel,
+      needs_network: true,
+      env: sync || undefined,
+      extra: true,
+      why: 'Install the extra packages you listed: ' + extras.specs.join(' ') + '.',
+      whyZh: '安装你额外填写的包：' + extras.specs.join(' ') + '。',
     })
   }
   return steps
@@ -355,6 +370,11 @@ function buildEnvPlan (input = {}) {
   //   manifest 指定了安装命令时照样要建环境：那只是装依赖的命令，
   //   Python 环境本身仍然是引擎要用的。
   const venv = (cmdIsConda || guessIsConda) ? null : buildVenvStep(root, id, input.pythonVersion)
+  // 额外安装的包只进 uv 建的环境：conda 路线的解释器不在 engines/<id>/.venv，拼出来会装错地方。
+  const extrasAll = normalizeExtraPackages(input.extraPackages)
+  const extras = venv ? extrasAll : { specs: [], names: [], rejected: extrasAll.rejected }
+  const extraPackages = { specs: extras.specs, rejected: extras.rejected,
+    unsupported: !venv && extrasAll.specs.length > 0 }
   if (!cmd.ok && guess.argv) {
     const picked = applyInstallChoices(dir, guess, {
       ...input,
@@ -399,6 +419,7 @@ function buildEnvPlan (input = {}) {
       guessed: true,
       choices,
       specs,
+      extraPackages,
       env_command: withTargetPython(guess.argv, guessTarget),
       pythonVersion: venv ? venv.pythonVersion : null,
       pythonVersionSource: venv ? venv.pythonVersionSource : null,
@@ -429,6 +450,7 @@ function buildEnvPlan (input = {}) {
         // 完成判定用的干净包名列表（取包名、不比版本；锁文件路线读同目录 pyproject）。
         //   与 specs 分开：specs 可能带版本串且界面在用，这份只供判据，不进界面。
         specNames: declaredDeps(dir, guess),
+        extras,
       }),
     }
   }
@@ -453,6 +475,7 @@ function buildEnvPlan (input = {}) {
     // 名片写死了安装命令：平台不再按清单推导，判据也不拿上游清单去核对
     //   （这条命令可能有意只装一部分，拿清单核对会把它误判成「没装完」）。
     specNames: null,
+    extras,
   })
 
   steps.push({
@@ -486,6 +509,7 @@ function buildEnvPlan (input = {}) {
     whatToDoZh: usingManifest ? declaredWhyZh : guess.whyZh,
     choices,
     specs,
+    extraPackages,
     dependencies: deps,
     steps,
     execute: input.execute === true,
