@@ -144,7 +144,7 @@ export {
   declaredVersion, splitSpec, finalSpec, choiceLines,
 }
 
-export default function StepDeps ({ state, prep, onFixId, onUndone, onReload }) {
+export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, onNext, done }) {
   const { t, lang } = useT()
   const engineId = state.id
   const url = state.repoUrl || ''
@@ -1002,6 +1002,18 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload }) 
       {result && result.ok && result.note && (
         <div className={`msg ${result.envUnverified || result.backendMismatch ? 'msg-warning' : 'msg-info'}`}>
           {t(result.note, result.noteZh)}
+        </div>
+      )}
+
+      {/* 下一步：只在这一步真正完成后出现（done 来自真实产物，不是本次会话结果），
+          与第 1 步同一个原则：跳转是使用者自己的决定，装完不自动跳。
+          放在结论条下面、安装区上面：既不挡着「还能重新跑」的操作，
+          也不用在装完之后非要滚到流程条顶部去点下一台。 */}
+      {done && !busy && onNext && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12, marginBottom: 12 }}>
+          <button className="btn btn-primary btn-sm" type="button" onClick={onNext}>
+            {t('Next', '下一步')}
+          </button>
         </div>
       )}
 

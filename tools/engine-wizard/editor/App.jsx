@@ -409,6 +409,10 @@ export default function App () {
                 prep={prep}
                 onFixId={(id) => setWz((w) => (w.id === id ? w : { ...w, id }))}
                 onReload={() => reloadFacts()}
+                // 完成状态只认真实产物（done.env，GET /wizard/install-state 判出来的），
+                //   不是「本次会话跑成功过」：切回这一步时安装记录还在，也该看见「下一步」。
+                done={!!done.env}
+                onNext={() => setPage('models')}
                 onUndone={() => {
                   // 撤销克隆 ⇒ 目录没了 ⇒ 回到第 1 步重来。
                   // 不写 wz.cloned：完成状态只由端点读盘判，持久段里没有它的位置。
