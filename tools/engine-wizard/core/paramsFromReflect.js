@@ -428,10 +428,12 @@ function buildSpec (body, opts) {
         + '名片里还没有这一段。可以先在 call 段写上，或用 module/class 直接给。',
     }
   }
-  const py = b.python || rt.python
-  if (!forCli && !py) {
-    return { ok: false, error: '名片里没有 runtime.python。反射必须在引擎自己的解释器里跑' }
-  }
+  // 名片还没写 runtime.python 时按约定 engines/<id>/.venv 找（与 validate.js 的
+  //   RUNTIME_PYTHON_CONVENTION 同一口径）。第 4 步「新建名片」先落的是只有身份的名片，
+  //   不按约定找，第一次扫描就永远反射不了，python 形态的参数只能手填。
+  //   约定处也没有解释器时，下面照旧报「找不到解释器」。
+  const conventional = path.join('engines', b.id, '.venv')
+  const py = b.python || rt.python || conventional
   const pyPath = py ? path.resolve(ROOT, py) : null
   const pyExe = pyPath
     ? (process.platform === 'win32'
