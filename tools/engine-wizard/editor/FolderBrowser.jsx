@@ -31,7 +31,9 @@ export default function FolderBrowser ({ open, onChoose, onClose }) {
       <div className="fs-browser" onClick={(e) => e.stopPropagation()}>
         <div className="fs-browser-hdr">
           <span className="fs-browser-title">选择存放目录</span>
-          <button className="btn-icon" title="关闭" onClick={onClose}>✕</button>
+          {/* 关闭用文字，不用符号：契约 5cdf33d 禁符号语气，
+              且这里没有 useT，不新引入翻译键，直接写中文。 */}
+          <button className="btn btn-sm" onClick={onClose}>关闭</button>
         </div>
         <div className="fs-browser-path">
           <button className="btn btn-sm"
