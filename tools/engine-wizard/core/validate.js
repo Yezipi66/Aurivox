@@ -157,11 +157,11 @@ function diagnose (rawManifest) {
     }
   }
 
-  // ---- 3b. 必填 6 项（缺一个就接不上平台）---------------------------
+  // ---- 3b. 必填项（缺一个就拼不出一次尝试）---------------------------
   //
-  // 平台只要求人答这 6 项（第 6 项模型权重见下面 weightsProblem 那段）（lib/engines/profile.js 的 DEFAULTS 上方）：
-  //   call.bind 的 text / ref_audio / output_path（output_path 只在 call.returns 是 file 时要）
-  //   runtime.python / runtime.entry
+  // 报 error 的只有：call.bind.output_path（call.returns 是 file 时）、runtime.entry，
+  //   以及启动脚本不是通用宿主时的 runtime.ready_endpoint。
+  // 参考音频槽位、runtime.python、模型权重的交付缺了只给提示：拼得出一次尝试，第 5 步真跑如实暴露。
   // 其余各项缺了平台推断或用保守默认，这里不报缺；写了值才校验值本身。
   //
   // 判据不重写：缺不缺、值成不成立，直接调平台自己的 required / positiveInt / parseClipSeconds。
@@ -190,9 +190,10 @@ function diagnose (rawManifest) {
     { path: 'runtime.ready_endpoint', v: rt.ready_endpoint, section: 'runtime',
       when: !!rt.entry && !isSharedHost(rt.entry) },
   ]
-  // ref_audio：声明了需要而没绑槽位 ⇒ 降为提示。合成时平台会在响应的
+  // ref_audio：显式写了 true 而没绑槽位 ⇒ 降为提示。合成时平台会在响应的
   //   platform_warnings 里说「本次未携带参考音频」，引擎输出照常透传。
-  if (needsBind && (manifest.capabilities || {}).requires_reference_audio !== false &&
+  //   没写 = 按绑定推导（profile.js）：没绑就是不要参考音频，不提示。
+  if (needsBind && (manifest.capabilities || {}).requires_reference_audio === true &&
       !argvSlots.has('ref_audio') && !bindObj.ref_audio) {
     push('warn', 'REF_AUDIO_UNBOUND',
       '引擎声明了需要参考音频，但没有绑定槽位：合成时将不带参考音频（音色可能不对），'

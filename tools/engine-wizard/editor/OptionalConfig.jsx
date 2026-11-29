@@ -1,7 +1,7 @@
 // 可选参数的后半段：可选能力 + 引擎配置。
 ﻿import React from 'react'
 import { useT } from '../../../web/src/lib/i18n'
-import { OPTIONAL_KEYS, SOURCES, PLATFORM_DEFAULTS, get, setPath, removeItem, prefillReferenceAudio, platformDefaultedRows, localMeasuredRows } from './optionalKeys'
+import { OPTIONAL_KEYS, SOURCES, PLATFORM_DEFAULTS, get, setPath, removeItem, platformDefaultedRows, localMeasuredRows } from './optionalKeys'
 import OptionalCapabilities from './OptionalCapabilities'
 import DeviceField from './DeviceField'
 import { deviceSlots } from './deviceSlots'
@@ -158,12 +158,7 @@ export default function OptionalConfig ({ manifest, onChange }) {
     return () => { live = false }
   }, [m.id])
   const defaulted = profile ? profile.defaulted || [] : null
-  // 参考音频直接用普通预填：没写这个键就补上 true；用函数式更新拿最新名片，不冲掉别的字段。
-  React.useEffect(() => {
-    if (get(m, 'capabilities.requires_reference_audio') !== undefined) return
-    onChange((cur) => (cur && get(cur, 'capabilities.requires_reference_audio') === undefined
-      ? prefillReferenceAudio(cur) : cur))
-  })
+  // 参考音频不预填：没写就由平台按 call.bind 推导（profile.js），这里不替人写 true。
   const byDefault = platformDefaultedRows(m, defaulted)
   const byLocal = profile ? localMeasuredRows(profile.value_sources) : []
   // 徽标挂在行尾，不再另开两块列表重复同一信息。

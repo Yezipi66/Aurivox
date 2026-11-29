@@ -60,13 +60,12 @@ export const OPTIONAL_KEYS = [
     fallbackEn: '/health with the shared host', fallbackZh: '通用宿主默认 /health' },
   { path: 'capabilities.requires_reference_audio', kind: 'bool',
     en: 'Needs reference audio', zh: '是否需要参考音频',
-    fallbackEn: 'yes', fallbackZh: '是',
-    // 界面预填「是」：多数开源 TTS 是零样本。这只是通用判断，不表示平台能识别这台引擎。
-    defaultKind: 'prefill',
-    hintEn: 'Defaults to "yes" (applies to most zero-shot TTS); confirm against the engine docs if unsure.',
-    hintZh: '此处默认填「是」（多数零样本 TTS 适用）；是否适用请按引擎说明确认。',
-    ctrlTitleEn: 'Written into the file. Left unset, the wizard prefills yes for a new engine.',
-    ctrlTitleZh: '这个值会写进文件。新建引擎时向导预填「是」。' },
+    fallbackEn: 'follows the binding', fallbackZh: '按绑定推导',
+    // 不预填：只有找到承载 ref_audio 的参数才需要参考音频，答案在 call.bind 里（profile.js 按它推导）。
+    hintEn: 'Left unset, the platform follows call.bind: a bound ref_audio slot means the engine takes reference audio.',
+    hintZh: '不写时平台看 call.bind：绑了参考音频槽位就要参考音频，没绑就不要。',
+    ctrlTitleEn: 'Only written when you set it here.',
+    ctrlTitleZh: '只有在这里改了才会写进文件。' },
   { path: 'capabilities.reference_clip_seconds', kind: 'range',
     en: 'Reference audio duration (s)', zh: '参考音频时长（秒）',
     fallbackEn: 'no limit', fallbackZh: '不限制',
@@ -150,12 +149,6 @@ function initialValue (item) {
   return ''
 }
 
-// 参考音频这一项新建时预填「是」并真写进文件（多数零样本 TTS 需要参考音频）。
-export function prefillReferenceAudio (m) {
-  const caps = m && typeof m.capabilities === 'object' && m.capabilities ? m.capabilities : null
-  if (caps && 'requires_reference_audio' in caps) return m
-  return setPath(m, 'capabilities.requires_reference_audio', true)
-}
 export function addItem (m, item) {
   let next = setPath(m, item.path, initialValue(item))
   if (item.source && get(next, item.source) === undefined) next = setPath(next, item.source, 'estimated')

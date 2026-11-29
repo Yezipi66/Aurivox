@@ -9,17 +9,16 @@ async function loadKeys () {
   return import(pathToFileURL(path.join(editor, 'optionalKeys.js')).href)
 }
 
-test('参考音频新建时预填「是」并真写进文件，已有值不覆盖', async () => {
-  const { prefillReferenceAudio } = await loadKeys()
-  const blank = prefillReferenceAudio({ id: 'x' })
-  assert.strictEqual(blank.capabilities.requires_reference_audio, true, '空名片要写 true')
-  const no = prefillReferenceAudio({ id: 'x', capabilities: { requires_reference_audio: false } })
-  assert.strictEqual(no.capabilities.requires_reference_audio, false, '已写 false 不能被覆盖')
-  const yes = prefillReferenceAudio({ id: 'x', capabilities: { requires_reference_audio: true } })
-  assert.strictEqual(yes.capabilities.requires_reference_audio, true)
+test('参考音频不预填：没写就交给平台按 call.bind 推导', async () => {
+  const keys = await loadKeys()
+  assert.strictEqual(keys.prefillReferenceAudio, undefined, '预填函数已拆，不能再导出')
+  const item = keys.OPTIONAL_KEYS.find((it) => it.path === 'capabilities.requires_reference_audio')
+  assert.ok(item, '可选项里仍要有这一格，人可以显式改')
+  assert.ok(!/^(yes|是)$/.test(item.fallbackEn) && !/^(yes|是)$/.test(item.fallbackZh), '缺省说法不能再是「是」')
 
   const src = fs.readFileSync(path.join(editor, 'OptionalConfig.jsx'), 'utf8')
-  assert.ok(src.includes('prefillReferenceAudio(cur)'), '组件要把预填真写进文件')
+  assert.ok(!src.includes('prefillReferenceAudio'), '组件不能再替人写 true')
+  assert.ok(!/requires_reference_audio['"]?\s*[,)]\s*true/.test(src), '组件不能再替人写 true')
   assert.ok(!/referenceAudioState|当前算作|按名片推导/.test(src), '旧说法不能与新规则并存')
 })
 
