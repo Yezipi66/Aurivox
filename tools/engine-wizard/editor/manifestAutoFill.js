@@ -50,6 +50,17 @@ export function manifestForEngineSwitch (manifest, nextId, nextLabel) {
 }
 
 /**
+ * 进第 4 步时名片还没定是哪一台：用全局目标（前三步那台）补上身份，不让人再选一次。
+ *   名片已经有 id 就原样返回：那是人在第 4 步选过的，或从盘上读进来的，不替他改。
+ *   目标为空也原样返回：没有可带的引擎。
+ */
+export function manifestForTarget (manifest, targetId) {
+  if (!targetId) return manifest
+  if (manifest && manifest.id) return manifest
+  return manifestForEngineSwitch(manifest, targetId, targetId)
+}
+
+/**
  * 该不该把 runtime.checkpoints 自动填成落盘路径。
  *
  * @param {object} manifest 当前名片

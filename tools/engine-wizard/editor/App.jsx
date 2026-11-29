@@ -19,7 +19,7 @@ import { loadPersist, savePersist, loadPage, savePage,
 import { factsQueryId } from './factsQueryId'
 import { useEngineDirs } from './useEngineDirs'
 import EngineEscapeHatch from './EngineEscapeHatch'
-import { manifestForEngineSwitch } from './manifestAutoFill'
+import { manifestForEngineSwitch, manifestForTarget } from './manifestAutoFill'
 
 // 向导骨架照 web/src/components/train/TrainingTab.jsx 的 renderNodeDetail()：
 //   只渲染 page 指向的那一步；流程条是唯一导航。
@@ -114,6 +114,11 @@ export default function App () {
     reloadFacts(nextId)
     reloadDirs()
   }
+  // 前三步定下的那台引擎，第 4 步默认就带上：名片还没有 id 时用 wz.id 补身份。
+  //   名片已有 id（第 4 步选过或读过盘上的）不动。
+  React.useEffect(() => {
+    setManifest((cur) => manifestForTarget(cur, wz.id))
+  }, [wz.id])
 
   // 换 URL / 换引擎 ⇒ 会话段键变了 ⇒ 整段丢掉，防止串号。
   const lastStamp = React.useRef(null)
