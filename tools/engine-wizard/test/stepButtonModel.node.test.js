@@ -83,9 +83,13 @@ test('换链接后读取用当前输入、克隆用对应当前输入的 res（�
 // 现象：命令显示 piper，识别信息却是 Spark TTS）。克隆已按 resForCur 走，
 // 显示也必须跟它一致。
 test('显示区全部用对应当前输入的 resForCur，不用裸 res', () => {
-  // 命令文本：git clone ${resForCur.cloneUrl}，不许是 res.cloneUrl
-  assert.ok(/git clone \$\{\(resForCur && resForCur\.cloneUrl\) \|\| ''\}/.test(prepSrc),
-    '命令文本用了裸 res.cloneUrl：命令与克隆不同源，会出现「命令是上一个仓库」')
+  // 命令区不再拼一句 git clone 文本，而是直接渲染后端算好的 planForCur.steps：
+  //   这份计划本身按 plan.id === curId 过滤过，与 resForCur 按 res.input === url
+  //   过滤是同一个思路，同样不会把上一个仓库的命令显示成当前仓库的。
+  assert.ok(/const planForCur = \(plan && plan\.id && plan\.id === curId\) \? plan : null/.test(prepSrc),
+    'planForCur 没有按 plan.id === curId 过滤：命令区会显示过期仓库的计划')
+  assert.ok(/planForCur\.steps\.map\(/.test(prepSrc),
+    '命令区没有直接渲染 planForCur.steps：另拼一份命令文本会与后端计划漂移')
   // 项目信息区门控
   assert.ok(/resForCur && resForCur\.ok && readSomething && \(/.test(prepSrc),
     '项目信息区门控没走 resForCur：会显示过期仓库的信息')
