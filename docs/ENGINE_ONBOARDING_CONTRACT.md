@@ -193,8 +193,11 @@ numpy 覆盖了项目 venv 的，报 `ModuleNotFoundError: numpy._core._multiarr
 | `cli` | `argv` + `args` + `bind` | ⛔ 每次请求一个新进程，`/health` 诚实报 `resident: false` |
 
 `bind` 四个槽位：`text` / `ref_audio` / `ref_text` / `output_path`。
-必填的是 `ref_audio`（引擎真的不用参考音频时写 `capabilities.requires_reference_audio: false`）
-与 `output_path`（只在 `call.returns` 是 `file` 时要）；`text` 可以不给，有的引擎不读正文。
+硬性必填的只剩 `output_path`（只在 `call.returns` 是 `file` 时要：宿主拿不到去处，文件必丢）；
+`text` 可以不给，有的引擎不读正文。`ref_audio` 不再是硬拒项（2026-11-30 口径）：
+名片声明了 `requires_reference_audio` 却没绑槽位时照样放行，合成响应的 `platform_warnings` 里
+如实说「本次未携带参考音频」，引擎输出随结果透传。引擎真的不用参考音频时仍写
+`capabilities.requires_reference_audio: false`，那条警告随之不出。
 ⚠️ **两种形态里写的东西不同**：
 `python` 填上游方法参数名，`cli` 填命令行开关（`--text`）。
 不检查的话，cli 形态里写 `spk_audio_prompt` 会变成一个孤零零的位置参数。
@@ -293,7 +296,7 @@ pkg-cli "要合的文本" /tmp/host_xxx.wav
 | `{"mode":"global","rngs":["torch"]}` | ✅ | ⛔ **缺 `scope:"locked"`** |
 | `{"mode":"global","rngs":[]}` | ✅ | ⛔ 没列 rngs |
 | `{"mode":"global","rngs":["瞎写的"]}` | ✅ | ⛔ 不认识的随机源 |
-| 不写 | ✅ | ⛔ 「call.seed 没写」 |
+| 不写 | ✅ | ✅ 按 `"none"` 处理，stderr 打一行告警（2026-11-30 口径） |
 
 ⇒ **「装得上」不等于「种子那部分对」。** 这是「装引擎」这道关卡的一个真实盲区。
 
@@ -305,11 +308,18 @@ pkg-cli "要合的文本" /tmp/host_xxx.wav
 |---|---|---|---|
 | 1 | 装没装 | 纯查盘（解释器/入口/`verify.sys_path` 在不在），几毫秒 | ✅ `envCheck.js` 浅层 |
 | 2 | 起得来 | 拿**引擎自己的解释器**去 import 名片点名的模块/类/方法 | ✅ `envCheck.js` 深层 |
-| 3 | **出得了声** | 真跑一次合成 | ⬜ **未实现** |
+| 3 | **出得了声** | 真跑一次合成 | ✅ 向导第 5 步 A 级真跑（查 WAV 有帧）；内容是否正确仍无判据（见 [ENGINE_ONBOARDING_STATUS.md](./ENGINE_ONBOARDING_STATUS.md)） |
 
 ⚠️ **1 和 2 是两根轴，不是一根**：`ok` = 装没装，`assets` = 权重在不在。
 「环境装好了、权重还没下」是完全正常的中间状态；压成一句「没装」会让人
 去重装一遍 7.8GB 已经装好的环境。
+
+> **2026-11-30 补记（围栏两分）**：名片对不对的唯一标准是**真实合成出声**。解析期硬拒只剩
+> 「拼不出一次尝试 / 拼出来必错」那一类（形状不认识、自相矛盾、类型写错、缺输出去处），
+> 清单由 `lib/engines/hostProfileFence.node.test.js`（G3）冻结；拼得出尝试、只是结果可能不对的
+> 四类（参考音频没去处、`call.seed` 未声明、权重落点没交给引擎、`call.args` 有未接入命令行的参数）
+> 不拒收，合成时由 `platform_warnings` 说出，引擎输出窗口随 `/api/generate` 的结果与 meta 透传。
+> OpenAI 兼容口 `/v1/audio/speech` 返回纯音频字节，警告响应头尚未接线。
 
 ⚠️ **第 3 道是唯一的关键路径欠账。** 它的判据「第三台引擎上必须能红」
 需要第三台引擎才成立（2026-09-04 Owner 裁决：分两级 ——
