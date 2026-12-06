@@ -231,3 +231,23 @@ test('steps.js 活代码里不许出现任何具体引擎名', () => {
     assert.ok(!code.toLowerCase().includes(bad), `出现了「${bad}」`)
   }
 })
+
+// 第 2 步失败后怎么办：开工前的提示（riskNotice）与运行中/取消后的提示
+//   （StepDeps.jsx）必须说同一件事：平台自己重建不完整的环境，不要人手动删目录。
+//   这两处若各说各话（一处说自动续传重建，另一处说「请删除引擎目录后重新执行」），
+//   人看完两句话会不知道听哪句。
+test('第 2 步的风险提示不许再说「手动删除引擎目录」', () => {
+  const { riskNotice } = mod
+  const notice = riskNotice('env', (en, zh) => zh, {})
+  assert.ok(notice && notice.text, '没取到第 2 步的风险提示')
+  assert.ok(!/请删除引擎目录后重新执行/.test(notice.text),
+    `又写回了「手动删除」的说法，与运行时的自动重建矛盾：${notice.text}`)
+  assert.match(notice.text, /自动重建|自己.*重建/,
+    `开工前的提示要和运行时一致，说清是平台自动重建：${notice.text}`)
+})
+
+test('riskNotice 与 StepDeps.jsx 运行时的说法不自相矛盾', () => {
+  const stepDepsSrc = fs.readFileSync(path.join(EDITOR_DIR, 'StepDeps.jsx'), 'utf8')
+  assert.ok(!/请删除引擎目录后重新执行/.test(stepDepsSrc),
+    'StepDeps.jsx 里也不该出现这句「手动删除」的旧说法')
+})

@@ -160,13 +160,18 @@ export function riskNotice (stepKey, t, vars) {
   }
   if (st.risk === 'network-heavy') {
     // 下载数 GB、耗时较长：低风险但值得提醒，黄色。
+    //   失败或取消后怎么办，口径要跟 StepDeps.jsx 运行时那句话一致：
+    //   平台自己会先删环境再重建，不要让人以为要自己去手动删目录
+    //   （旧文案这里说「请删除引擎目录后重新执行」，与运行时那句话自相矛盾）。
     return {
       level: 'warn',
       text: fill(t('This installs everything the engine needs to run. Several GB '
-        + 'are downloaded and it takes a while. If it fails halfway, delete the '
-        + 'engine folder and run this step again.',
+        + 'are downloaded and it takes a while. If it stops or fails halfway, just '
+        + 'run this step again — the platform rebuilds the partial environment on '
+        + 'its own; you do not need to delete anything yourself.',
         '安装该引擎运行所需的全部依赖。需下载数 GB，耗时较长。'
-        + '若中途失败，请删除引擎目录后重新执行本步骤。')),
+        + '若中途停止或失败，重新执行本步骤即可：不完整的环境平台会自动重建，'
+        + '不需要自己去删除引擎目录。')),
     }
   }
   return null
