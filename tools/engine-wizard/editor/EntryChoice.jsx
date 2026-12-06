@@ -51,32 +51,41 @@ export default function EntryChoice ({
   const opts = Array.isArray(candidates) ? candidates : []
   const value = entryText(manifest)
   const engineId = (manifest && manifest.id) || ''
-  const recommended = opts.find((c) => c && c.recommended)
+  // 形态以名片为准；没写 kind 时按有没有 argv 判，与宿主默认（python）一致。
+  const call = (manifest && manifest.call) || {}
+  const kind = call.kind || (Array.isArray(call.argv) && call.argv.length ? 'cli' : 'python')
+  const pyOpts = Array.isArray(pythonEntries) ? pythonEntries : []
+  // python 形态的这一格填模块名，命令行文件不是它的候选：
+  //   推荐取类方法候选的第一条（扫描器已按证据排好序）。
+  const pyRecommended = kind === 'python' && pyOpts.length ? pyOpts[0] : null
+  const recommended = pyRecommended || opts.find((c) => c && c.recommended)
   const pickable = opts.filter((c) => c && (c.file || c.module))
   // 推荐入口同样分档：证据来自打包声明或 README 且强度最高才算确定。
   //   识别没给出结论（无 recommended）时不挂徽标，下面的提示已经说明要人自己选。
   const entryEvidence = recommended && confidence && confidence.entry
-  // 形态以名片为准；没写 kind 时按有没有 argv 判，与宿主默认（python）一致。
-  const call = (manifest && manifest.call) || {}
-  const kind = call.kind || (Array.isArray(call.argv) && call.argv.length ? 'cli' : 'python')
   // 入口挂多个子命令时，由人挑一个。候选里带着这个入口的子命令表（扫描按 help 分组得到）；
   //   选中的词写进命令行，位置固定在模块名或脚本路径之后。
   const picked = opts.find((c) => c && (c.file === value || c.module === value)) || recommended || null
   const groups = picked && Array.isArray(picked.groups) ? picked.groups.filter(Boolean) : []
   // 当前值命中的那一条候选。推荐是筛选结论，不能当作命中依据。
   const hit = opts.find((c) => c && (c.file === value || c.module === value)) || null
-  const isScript = /\.py$/i.test(value)
-  const sub = readSubcommand(manifest)
-  const pyOpts = Array.isArray(pythonEntries) ? pythonEntries : []
   const pyKey = pyEntryKey({
     module: call.module, className: call.class, method: call.method,
   })
+  // python 形态另有一条命中：当前 module/class/method 与候选里的某一项相同。
+  const pyHit = kind === 'python'
+    ? (pyOpts.find((o) => pyEntryKey(o) === pyKey) || null)
+    : null
+  const isScript = /\.py$/i.test(value)
+  const sub = readSubcommand(manifest)
 
   const [typing, setTyping] = React.useState(null)
   const shown = typing !== null ? typing : (hit ? (hit.file || hit.module) : value)
 
   // 清单按证据分档排序：推荐在最前，辅助脚本在最后。
-  const ordered = TIER_KEYS
+  //   python 形态不列命令行文件：这一格填的是模块名，把 CLI 文件铺进下拉
+  //   会让人选到一个没法 import 的入口。
+  const ordered = kind === 'python' ? [] : TIER_KEYS
     .map((tier) => ({ tier, items: pickable.filter((c) => tierOf(c) === tier) }))
     .filter((g) => g.items.length)
     .flatMap((g) => g.items)
@@ -95,19 +104,22 @@ export default function EntryChoice ({
   // 选完或打完说清「这一项在命令行上写成什么」：文件路径与 -m 模块名不是同一个词，
   //   光看输入框里那个路径核不出命令会长成什么样。辅助脚本另给一句提醒：
   //   演示、训练、数据准备脚本也收参数，运行结果通常不是合成音频。
-  const wrote = hit
-    ? (tierOf(hit) === 'aux'
-      ? t('Auxiliary script (demo / training / data preparation); it may not synthesise audio.',
-        '这是辅助脚本（演示 / 训练 / 数据准备），可能不是合成入口。') + ' '
-      : '') +
-      (hit.module
-        ? t('Written into the command line as -m ' + hit.module,
-          '写进命令行的是 -m ' + hit.module)
-        : t('Run as the script at this path.', '按这个路径当脚本运行。'))
-    : (isScript
-      ? t('Run as the script at this path.', '按这个路径当脚本运行。')
-      : t('Not in the scan result; passed to the engine as a module name.',
-        '不在扫描结果里，按模块名原样交给引擎。'))
+  const wrote = pyHit
+    ? t('Written into the manifest as ' + `${pyHit.module}.${pyHit.className}.${pyHit.method}`,
+      '写入名片的是 ' + `${pyHit.module}.${pyHit.className}.${pyHit.method}`)
+    : (hit
+      ? (tierOf(hit) === 'aux'
+        ? t('Auxiliary script (demo / training / data preparation); it may not synthesise audio.',
+          '这是辅助脚本（演示 / 训练 / 数据准备），可能不是合成入口。') + ' '
+        : '') +
+        (hit.module
+          ? t('Written into the command line as -m ' + hit.module,
+            '写进命令行的是 -m ' + hit.module)
+          : t('Run as the script at this path.', '按这个路径当脚本运行。'))
+      : (isScript
+        ? t('Run as the script at this path.', '按这个路径当脚本运行。')
+        : t('Not in the scan result; passed to the engine as a module name.',
+          '不在扫描结果里，按模块名原样交给引擎。')))
 
   return (
     <div className={`field${value ? '' : ' wz-unset'}`} style={{ marginBottom: 10 }}>
@@ -214,11 +226,18 @@ export default function EntryChoice ({
       )}
       <div className="field-hint">
         {recommended
-          ? t('Suggested: ', '扫描建议：') + (recommended.file || recommended.module) + '。' +
-            t('The arrow on the right of the field (or the ↓ key) lists every Python source file; a selection is written as a -m module or a script path.',
-              '输入框右侧的箭头（或按 ↓）可展开全部 Python 源文件；选中后按 -m 模块名或脚本路径写入。') +
-            t(' The suggestion may not apply; pick another file from the list, or type a value directly, if the engine fails to start.',
-              '推荐不一定适用；若引擎无法启动，可在清单里另选，或直接改上面的值。')
+          ? t('Suggested: ', '扫描建议：') + (kind === 'python' && recommended.className
+              ? `${recommended.module}.${recommended.className}.${recommended.method}`
+              : (recommended.file || recommended.module)) + '。' +
+            (kind === 'python'
+              ? t('Select it from the Python entry list below; a selection writes module, class and method into the manifest.',
+                '在下方 Python 入口清单中选择；选中后把模块、类、方法一起写进名片。') +
+                t(' The suggestion may not apply; pick another entry there, or type a module name above, if the engine fails to start.',
+                  '推荐不一定适用；若引擎无法启动，可在清单里另选，或直接改上面的模块名。')
+              : t('The arrow on the right of the field (or the ↓ key) lists every Python source file; a selection is written as a -m module or a script path.',
+                '输入框右侧的箭头（或按 ↓）可展开全部 Python 源文件；选中后按 -m 模块名或脚本路径写入。') +
+                t(' The suggestion may not apply; pick another file from the list, or type a value directly, if the engine fails to start.',
+                  '推荐不一定适用；若引擎无法启动，可在清单里另选，或直接改上面的值。'))
           : (pickable.length
             ? t('Recognition gave no conclusion. The arrow on the right of the field lists every candidate; a value that is not in the list can also be typed directly.',
               '识别未给出结论。输入框右侧的箭头可展开全部候选；不在其中的也能直接打进去。')

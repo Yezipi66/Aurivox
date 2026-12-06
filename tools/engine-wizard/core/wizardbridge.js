@@ -3329,6 +3329,25 @@ function pickPythonEntryForReflect (call, entries) {
   return { module: pick.module, class: pick.className, method: pick.method }
 }
 
+// 模块名从哪个目录起算：verify.sys_path 里声明的目录就是 import 根。
+//   从引擎根拼出来的模块名会多带一段目录名（srcdir.pkg.module），
+//   而宿主只把该目录加进 sys.path，正确名字是 pkg.module。
+//   反射用的也是同一份 sys_path，所以这里改一次，界面、名片与反射三处一致。
+//   只按 basename 吻合的第一段剥，剥完不为空才采用；srcRoot 记下这一层，
+//   写入口时据此设 cwd。
+function stripSysPathRoot (entries, runtime) {
+  const sysPath = ((runtime && runtime.verify && runtime.verify.sys_path) || [])
+    .map((p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, ''))
+    .filter(Boolean)
+  const roots = [...new Set(sysPath.map((p) => p.split('/').pop()).filter(Boolean))]
+  if (!roots.length) return entries
+  return (entries || []).map((e) => {
+    const parts = String(e.module || '').split('.')
+    if (!roots.includes(parts[0]) || parts.length < 2) return e
+    return { ...e, module: parts.slice(1).join('.'), srcRoot: e.srcRoot || parts[0] }
+  })
+}
+
 // POST /wizard/discover：自动探测引擎形态并发现参数
 // 平台不假设引擎形态，先探测再决定：
 //   1. 读 engines/<id>/ 看有没有 argparse 源码 → 有则跑 cli 扫描
@@ -3470,7 +3489,8 @@ function handleDiscover (req, res) {
     let pythonEntries = []
     try {
       const { scanPythonEntries } = require('./pyClassScan')
-      pythonEntries = scanPythonEntries(dir)
+      // 按名片声明的 sys_path 归一模块名：界面写回、反射、宿主 import 三处必须是同一个名字。
+      pythonEntries = stripSysPathRoot(scanPythonEntries(dir), manifest.runtime)
     } catch (e) {
       notes.push(`python 入口静态扫描失败：${e.message}`)
     }
