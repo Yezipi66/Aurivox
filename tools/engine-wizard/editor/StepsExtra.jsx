@@ -267,6 +267,18 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
     if (n.has(k)) n.delete(k); else n.add(k)
     return n
   })
+  // 展示用的仓库分组：同一个仓库常以好几个不同文件/不同行出现在候选里
+  //   （如 install.sh 拉的 pretrained_models.zip 与 G2PWModel.zip 同属一个
+  //   仓库，经 install.ps1/install.sh 两个文件、HF/ModelScope 两个镜像各
+  //   再乘二，一个仓库能摊出十几行，刷屏到很难找到要的那一条）。
+  //   只在展示层按仓库名折叠分组，不改 runtimeRepos 本身：下载走的仍是
+  //   原始数据，分组只是让人找得到该看哪一条。
+  const [expandedRepoGroups, setExpandedRepoGroups] = React.useState(() => new Set())
+  const toggleRepoGroup = (repo) => setExpandedRepoGroups((s) => {
+    const n = new Set(s)
+    if (n.has(repo)) n.delete(repo); else n.add(repo)
+    return n
+  })
   const entryAbort = React.useRef(null)
   React.useEffect(() => {
     if (!id) { setEngineEntries([]); setRuntimeHints([]); setRuntimeRepos([]); return undefined }
@@ -401,6 +413,17 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
   //   两者都是「引擎告诉我们要装什么」，页签上的数字要把仓库算进去：
   //   只数命令的话，扫到两个仓库、页签仍写 0，看着像什么都没找到。
   const engineProvided = engineEntries.length + runtimeRepos.length
+
+  // 按仓库名把 runtimeRepos 折叠成组，只给下面那段渲染用；原始数组、总数
+  //   （上面的 engineProvided）都不受影响。
+  const repoGroupOrder = []
+  const repoGroupMap = new Map()
+  for (const r of runtimeRepos) {
+    if (!r || !r.repo) continue
+    if (!repoGroupMap.has(r.repo)) { repoGroupMap.set(r.repo, []); repoGroupOrder.push(r.repo) }
+    repoGroupMap.get(r.repo).push(r)
+  }
+  const repoGroups = repoGroupOrder.map((repo) => ({ repo, items: repoGroupMap.get(repo) }))
 
   // 「引擎自带」与「扫出来的下载命令」是两块平行的东西：前者是既有实现（脚本/子命令），
   //   后者是平台扫文档/源码得到的下载命令（按本机环境转写）。两块各自成组，互不所属。
@@ -1046,28 +1069,69 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                       style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                       <span>{t('Repos named in the source', '源码里写明的仓库')}</span>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span className="badge badge-neutral">{runtimeRepos.length} {t('items', '项')}</span>
+                        <span className="badge badge-neutral">{repoGroups.length} {t('repos', '个仓库')}</span>
                         <span className="field-hint" style={{ marginTop: 0 }}>{reposOpen ? '▾' : '▸'}</span>
                       </span>
                     </div>
                     {reposOpen && (
                       <div style={{ ...BOX, marginTop: 6 }}>
-                        {runtimeRepos.map((r, i) => (
-                          <div key={`${r.tool || 'hf'}|${r.repo}`}
-                            style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-                              padding: 'var(--sp-8) 0', borderTop: i ? '1px solid var(--border)' : 'none' }}>
-                            <span className="badge badge-neutral">
-                              {r.tool === 'modelscope' ? 'ModelScope' : 'HuggingFace'}
-                            </span>
-                            <a href={repoPageUrl(r.tool, r.repo)} target="_blank" rel="noreferrer">
-                              <code>{r.repo}</code>
-                            </a>
-                            <span className="field-hint" style={{ margin: 0 }}>{r.file}:{r.line}</span>
-                            <span className="field-hint" style={{ margin: 0 }}>
-                              {t('in the download list', '已加入下载清单')}
-                            </span>
-                          </div>
-                        ))}
+                        {repoGroups.map((g, gi) => {
+                          const multi = g.items.length > 1
+                          const groupExpanded = !multi || expandedRepoGroups.has(g.repo)
+                          return (
+                            <div key={g.repo}
+                              style={{ padding: 'var(--sp-8) 0', borderTop: gi ? '1px solid var(--border)' : 'none' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <a href={repoPageUrl(g.items[0].tool, g.repo)} target="_blank" rel="noreferrer">
+                                  <code>{g.repo}</code>
+                                </a>
+                                <span className="field-hint" style={{ margin: 0 }}>
+                                  {t('in the download list', '已加入下载清单')}
+                                </span>
+                                {multi && (
+                                  <>
+                                    <span className="badge badge-neutral">
+                                      {g.items.length} {t('files', '个文件')}
+                                    </span>
+                                    <button className="btn btn-sm" type="button"
+                                      onClick={() => toggleRepoGroup(g.repo)}>
+                                      {groupExpanded ? t('Collapse', '收起') : t('Expand', '展开')}
+                                    </button>
+                                  </>
+                                )}
+                                {!multi && (
+                                  <>
+                                    <span className="badge badge-neutral">
+                                      {g.items[0].tool === 'modelscope' ? 'ModelScope' : 'HuggingFace'}
+                                    </span>
+                                    <span className="field-hint" style={{ margin: 0 }}>
+                                      {g.items[0].file}:{g.items[0].line}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              {multi && groupExpanded && (
+                                <div style={{ marginTop: 6, paddingLeft: 'var(--sp-16)' }}>
+                                  {g.items.map((r, i) => (
+                                    <div key={`${r.tool || 'hf'}|${r.file}|${r.line}`}
+                                      style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+                                        padding: 'var(--sp-8) 0', borderTop: i ? '1px solid var(--border)' : 'none' }}>
+                                      <span className="badge badge-neutral">
+                                        {r.tool === 'modelscope' ? 'ModelScope' : 'HuggingFace'}
+                                      </span>
+                                      <span className="field-hint" style={{ margin: 0 }}>{r.file}:{r.line}</span>
+                                      {r.extract_to && (
+                                        <span className="field-hint" style={{ margin: 0 }}>
+                                          {'-> ' + r.extract_to}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
                   </div>
