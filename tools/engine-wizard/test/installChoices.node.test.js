@@ -142,3 +142,34 @@ test('名片自己写了装法 ⇒ 不能单独跳包，命令原样', () => {
   assert.strictEqual(p.choices.supported, false)
   assert.ok(!JSON.stringify(p.steps).includes('--excludes'))
 })
+
+// 回归：真实遇到过一份 requirements.txt 只直接声明了 torchaudio，torch 是
+// pytorch-lightning 的传递依赖，不在清单里任何一行。换后端时如果只重装
+// torchaudio、不带上 torch，主安装落下的 torch 版本和重装出来的 torchaudio
+// 版本各管各的，装得上但互相不兼容（import 失败）。
+test('requirements 只声明 torchaudio（没有 torch 那一行）换后端 ⇒ torch 也要跟着一起排除、一起重装', () => {
+  const { root, dir } = mkdtempEngine({ 'requirements.txt': 'numpy\ntorchaudio\n' })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'ipex',
+    recommendedBackend: 'cuda', execute: true })
+  const argv = envArgv(p)
+  assert.strictEqual(argv.length, 2, `应当是主装 + 追加两步：${argv.join(' | ')}`)
+  // 主安装命令要把 torch 和 torchaudio 都排除，即便 torch 没有出现在 requirements.txt 里。
+  assert.strictEqual(fs.readFileSync(path.join(dir, EXCLUDES_FILE), 'utf8'),
+    'torchaudio\ntorch\n')
+  // 追加步骤要把 torch 和 torchaudio 一起从同一个后端 index 重装，而不是只重装 torchaudio。
+  assert.match(argv[1], /--reinstall-package torchaudio/, argv[1])
+  assert.match(argv[1], /--reinstall-package torch\b/, argv[1])
+  assert.match(argv[1], /\btorchaudio\b.*\btorch\b|\btorch\b.*\btorchaudio\b/, argv[1])
+  assert.match(argv[1], /--index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/, argv[1])
+})
+
+// 对照：用户显式要跳过 torch 时，尊重用户的选择，不强行把它塞回来重装。
+test('requirements 只声明 torchaudio，但用户显式排除了 torch ⇒ 不强行补回 torch', () => {
+  const { root, dir } = mkdtempEngine({ 'requirements.txt': 'numpy\ntorchaudio\n' })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'ipex',
+    recommendedBackend: 'cuda', exclude: ['torch'], execute: true })
+  const argv = envArgv(p)
+  assert.strictEqual(fs.readFileSync(path.join(dir, EXCLUDES_FILE), 'utf8'),
+    'torch\ntorchaudio\n')
+  assert.ok(!argv[1].includes('--reinstall-package torch '), argv[1])
+})

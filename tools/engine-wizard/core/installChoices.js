@@ -416,6 +416,18 @@ function pipRoute (dir, guess, ch, recommended, route, write) {
       const n = specName(s)
       if (TORCH_TRIO.includes(n) && !ch.exclude.has(n)) torch.push(s.replace(/\+[\w.]+/, ''))
     }
+    // torch 自己可能不是 requirements.txt 里的一行：上游常只直接声明 torchaudio /
+    //   torchvision，torch 作为别的包（如 pytorch-lightning）的传递依赖落地，版本
+    //   由解析器决定，不受这条重路由管。torchaudio/torchvision 的二进制扩展对 torch
+    //   的 ABI 绑得很死，缺了 torch 这一条，主安装装出来的 torch 版本和下面单独从
+    //   后端 index 重装的 torchaudio 版本各管各的，装得上但 import 不了
+    //   （回归：真实遇到过一份 requirements.txt 只声明了 torchaudio，主安装
+    //   落下 torch==2.15.0，重路由单独装出 torchaudio==2.11.0+cu130，两者不兼容）。
+    //   只要重路由命中了 trio 里任意一员，就把 torch 自己也收进来，让它跟 trio
+    //   其余成员从同一个后端 index 一起重装，由 uv 解析出互相兼容的一对版本。
+    if (torch.length && !torch.some((s) => specName(s) === 'torch') && !ch.exclude.has('torch')) {
+      torch.push('torch')
+    }
   }
   let alt = null
   if (torch.length) {
@@ -696,11 +708,11 @@ function applyInstallChoices (dir, guess, input = {}) {
     if (!r.guess) return r
     return { guess: r.guess, choices: { ...summary, applied: true }, specs: r.specs }
   }
-  // 选了后端也算改动。默认那条替代命令的索引是按「本机推荐的后端」算的，
-  //   使用者选了别的后端时必须按所选后端重算，否则命令里装的是另一档的轮子
-  //   （选 CPU、装进来的是 XPU 版），而界面上显示的选择等于没生效。
-  const backendChosen = !!(ch.backend && ch.backend !== recommended)
-  const changed = ch.exclude.size > 0 || reroutesTorch(ch) || backendChosen
+  // 只有真正会改变安装来源的后端选择才算改动：所选后端与 PyPI 默认给的那一档
+  //   相同时（Windows 为 CPU，Linux 为 CUDA），主安装命令无需改写；仍按「已改动」
+  //   处理会让界面显示已应用，实际装法一字未变。与推荐后端比较不算数：Intel
+  //   机器上推荐 ipex，而 PyPI 给的是 CPU，选 ipex 必须改写，选 CPU 不该改写。
+  const changed = ch.exclude.size > 0 || reroutesTorch(ch)
   if (!summary.supported || !changed) {
     // 没有要改的版本时，界面照样要显示「最终要装的那条 spec」。
     //   这一份就是上游原文（没改过就是它），但仍由后端给，
