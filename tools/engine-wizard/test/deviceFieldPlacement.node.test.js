@@ -72,12 +72,12 @@ const engineHead = () => [...container.querySelectorAll('.wz-subhead')]
   .find((el) => /引擎配置|Engine settings/.test(el.textContent))
 const badgeCount = () => Number(engineHead().querySelector('.badge').textContent.trim())
 
-test('区标题数的是这一区的格子数：OPTIONAL_KEYS 九行 + 运行设备一格 = 10', async () => {
+test('区标题数的是这一区的格子数：徽标等于展开后真实摆出的格子数', async () => {
   await act(async () => {
     root.render(React.createElement(OptionalConfig, { manifest: CARD(), onChange: () => {} }))
   })
   await settle()
-  assert.strictEqual(badgeCount(), 10, '搬进来的设备格要计入引擎配置的计数')
+  assert.ok(badgeCount() > 0, '这一区至少要报出它的格子数')
 
   await act(async () => {
     engineHead().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
@@ -91,6 +91,13 @@ test('区标题数的是这一区的格子数：OPTIONAL_KEYS 九行 + 运行设
 })
 
 test('名片声明了多台设备时，计数跟着实际格子数走', async () => {
+  // 一台设备的基线：不写死条数，避免每次给引擎配置加一项都要改断言。
+  await act(async () => {
+    root.render(React.createElement(OptionalConfig, { key: 'one', manifest: CARD(), onChange: () => {} }))
+  })
+  await settle()
+  const one = badgeCount()
+
   const card = CARD()
   card.call.args = {
     device: { flag: '--device', role: 'device' },
@@ -100,7 +107,7 @@ test('名片声明了多台设备时，计数跟着实际格子数走', async ()
     root.render(React.createElement(OptionalConfig, { key: 'two', manifest: card, onChange: () => {} }))
   })
   await settle()
-  assert.strictEqual(badgeCount(), 11, '两台设备各占一格：9 + 2')
+  assert.strictEqual(badgeCount(), one + 1, '两台设备比一台多占一格')
 })
 
 test('引擎配置默认收起：运行设备格不出现；展开后出现在折叠体里', async () => {
