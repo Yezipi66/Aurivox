@@ -72,7 +72,7 @@ export default function DeviceSelect ({
       {showCustom && (
         <input
           className="control"
-          style={{ marginTop: 4 }}
+          style={{ marginTop: 'var(--sp-4)' }}
           value={rawValue}
           placeholder={t('the exact value this engine expects', '这台引擎认的原值')}
           disabled={disabled}
