@@ -228,7 +228,13 @@ function weightsOnDisk (root, id, rel, required) {
   const declared = Array.isArray(required) ? required.filter((f) => typeof f === 'string' && f) : []
   if (declared.length > 0) {
     return declared.every((f) => {
-      try { return fs.statSync(path.resolve(dir, f)).isFile() } catch (e) { return false }
+      try {
+        // 声明项既可以是文件，也可以是目录：HuggingFace 形态的权重按整个目录交付
+        //   （config + tokenizer + 权重分片），第 5 步的权重检查同样接受目录。
+        //   只看 isFile() 会把这类声明一律判成缺失，同一张名片在两处给出相反结论。
+        const st = fs.statSync(path.resolve(dir, f))
+        return st.isFile() || st.isDirectory()
+      } catch (e) { return false }
     })
   }
   const files = listModelFiles(root, id, rel)

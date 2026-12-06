@@ -235,6 +235,27 @@ test('⭐⭐⭐ 名片点了名就按名字判，不按「目录里有几个文�
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
 
+test('声明的权重项是目录也算齐（与第 5 步同一口径）', () => {
+  // 目录形态的权重（HuggingFace 的 config + tokenizer + 分片）不该被判成缺失：
+  //   第 5 步的权重检查接受目录，这里只认文件就会让同一张名片给出两个相反结论。
+  const root = mkdtempRoot()
+  try {
+    const d = mkEngine(root, 'e1', ['manifest.json'])
+    fs.writeFileSync(path.join(d, 'manifest.json'),
+      JSON.stringify({ id: 'e1', models: { required: ['bert-base', 'gpt.ckpt'] } }))
+    fs.mkdirSync(path.join(d, 'checkpoints', 'bert-base'), { recursive: true })
+    fs.writeFileSync(path.join(d, 'checkpoints', 'bert-base', 'config.json'), '{}')
+    fs.writeFileSync(path.join(d, 'checkpoints', 'gpt.ckpt'), 'xx')
+    let s = IS.installState(root, 'e1', { spawnProbe: () => false })
+    assert.strictEqual(s.steps.models.ready, true, '声明了目录且目录在 ⇒ 应判齐')
+
+    // 目录被删掉 ⇒ 回到缺失，仍判「查过了」（ready=false）
+    fs.rmSync(path.join(d, 'checkpoints', 'bert-base'), { recursive: true, force: true })
+    s = IS.installState(root, 'e1', { spawnProbe: () => false })
+    assert.strictEqual(s.steps.models.ready, false, '目录没了要判缺失')
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
 test('权重目录都没有 ⇒ 三态的 null（说不出来），不糊成 false', () => {
   const root = mkdtempRoot()
   try {
