@@ -263,6 +263,22 @@ def _placeholder_values(profile):
     }
 
 
+def _sys_path_dirs(profile):
+    """runtime.verify.sys_path 里的目录，按项目根解析成绝对路径。
+
+    这些路径与 envCheck 同一口径（相对项目根），不是相对宿主进程的工作目录。
+    平台拉起宿主时工作目录是引擎目录，按 cwd 解析会把 engines/<id>/GPT_SoVITS
+    解析成引擎下的同名子目录，验证阶段能过、真正启动却找不到模块。
+    """
+    decl = ((profile.get("runtime") or {}).get("verify") or {}).get("sys_path") or []
+    root = _placeholder_values(profile)["root"]
+    out = []
+    for p in decl:
+        ap = p if os.path.isabs(p) else os.path.join(root, p)
+        out.append(os.path.abspath(ap))
+    return out
+
+
 def _expand_init_args(init_args, profile, built=None):
     """把 init_args 里的 {占位符} 换成真路径。
 
@@ -2038,9 +2054,7 @@ def main():
     # 读它等于永远 += []，最后死在 ModuleNotFoundError。
     # 用的是校验块的路径不是笔误：注册时的第一道校验导入哪条路径，
     # 宿主就必须加载哪条路径，否则验的和跑的不是同一个模块。
-    sys_path_decl = (runtime.get("verify") or {}).get("sys_path") or []
-    for p in sys_path_decl:
-        ap = os.path.abspath(p)
+    for ap in _sys_path_dirs(profile):
         if ap in sys.path:
             sys.path.remove(ap)
         sys.path.insert(0, ap)
