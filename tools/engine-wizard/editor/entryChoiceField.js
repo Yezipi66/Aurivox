@@ -90,6 +90,10 @@ export function writePythonEntry (manifest, picked, engineId = '') {
   if (picked.module) call.module = picked.module
   if (picked.className) call.class = picked.className
   if (picked.method) call.method = picked.method
+  // 打包字典的入口：宿主按这个键把整份参数塞进去。换入口时一起改写或摘掉，
+  //   上一条入口留下的打包名会让宿主把这个参数套到不认它的签名上。
+  if (picked.packed_kwargs) call.pack_kwargs_as = picked.packed_kwargs
+  else delete call.pack_kwargs_as
   delete call.argv
   delete call.args
   if (engineId) call.cwd = 'engines/' + engineId + (picked.srcRoot ? '/' + picked.srcRoot : '')
@@ -147,6 +151,8 @@ export function withCallKind (manifest, kind) {
     delete call.class
     delete call.method
     delete call.init_args
+    // 打包入参是进程内调用的形状：命令行进程没有 kwargs 可打包。
+    delete call.pack_kwargs_as
     // 逐块产出是进程内的形状：命令行进程结束后只剩文件或字节流。
     //   留着 generator 会让宿主走进一个 cli 不存在的分支。
     if (call.returns === 'generator') call.returns = 'file'

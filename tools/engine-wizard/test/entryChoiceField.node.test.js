@@ -174,6 +174,22 @@ test('选 python 入口时模块、类、方法一起写，命令行那几段摘
   assert.deepStrictEqual(m.call.argv, ['{engine_python}', '-m', 'pkg.cli'], '原名片不该被改')
 })
 
+test('选打包字典的入口时写 pack_kwargs_as，换回普通入口时摘掉', () => {
+  // 打包入口的签名只有一个 dict，宿主必须知道把参数塞进哪个名字。
+  //   换入口时不摘掉，上一条的打包名会套到不认它的签名上，报 TypeError。
+  const m = { id: 'demo', call: { kind: 'python' } }
+  const packed = writePythonEntry(m, {
+    module: 'pkg.tts', className: 'TTS', method: 'run', srcRoot: null,
+    packed_kwargs: 'inputs',
+  }, 'demo')
+  assert.strictEqual(packed.call.pack_kwargs_as, 'inputs')
+
+  const plain = writePythonEntry(packed, {
+    module: 'pkg.tts', className: 'TTS', method: 'synthesize', srcRoot: null,
+  }, 'demo')
+  assert.strictEqual(plain.call.pack_kwargs_as, undefined, '换到普通入口要摘掉')
+})
+
 test('换入口时，旧的子命令不属于新入口就去掉', () => {
   const C = [{ file: 'cli/other.py', module: 'cli.other', groups: ['infer', 'batch'], srcRoot: null }]
   const m = { id: 'demo', call: { kind: 'cli', argv: ['{engine_python}', '-m', 'cli.main', 'synth', '--text', 'x'] } }

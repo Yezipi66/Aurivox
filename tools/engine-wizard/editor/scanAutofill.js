@@ -171,6 +171,11 @@ export function withPythonEntryFromScan (call, pythonEntries, suggested) {
   c.module = pick.module
   c.class = pick.className
   c.method = pick.method
+  // 打包字典的入口：方法签名只有一个 dict，参数由宿主整体塞进这个键。
+  //   换入口时同步改写或摘掉，否则上一条入口的打包名会留在名片里，
+  //   宿主把它套到一个不收该参数的签名上，报的是 TypeError。
+  if (pick.packed_kwargs) c.pack_kwargs_as = pick.packed_kwargs
+  else delete c.pack_kwargs_as
   // 生成器方法不收输出路径：返回方式只能是 generator，bind 里的输出槽位要摘掉。
   //   不摘的话宿主会把 output_path 当关键字参数传给一个不接受它的方法，
   //   报的是 TypeError，看不出是返回方式选错了。
@@ -283,8 +288,14 @@ export function computePythonFill (params, currentCall, pythonEntries, suggested
   }
 
   // 绑定：python 参数的 target 与 name 同名，写哪个都是方法参数名。只填空格。
+  //   打包字典的方法签名里只有一个形参，真正的键名取自方法体读的那个字典；
+  //   这时按 packed_names 找，否则 bind 会写成那个形参名，宿主传过去仍是错键。
+  const bindPool = (match && match.packed_kwargs && Array.isArray(match.packed_names)
+    && match.packed_names.length)
+    ? match.packed_names.map((name) => ({ name }))
+    : list
   const bind = { ...(next.bind || {}) }
-  const pick = (names) => list.find((p) => names.includes(normName(p.name)))
+  const pick = (names) => bindPool.find((p) => names.includes(normName(p.name)))
   const fill = (slot, names) => {
     if (bind[slot]) return
     const hit = pick(names)

@@ -97,16 +97,43 @@ function scanClasses (text) {
     //   而生成器方法恰恰不收输出路径，推出来的答案是错的。
     const bodyIndent = dm[1].length
     let hasYield = false
+    const body = []
     for (let k = j + 1; k < lines.length; k++) {
       const l = lines[k]
       if (!l.trim()) continue
       const ind = l.length - l.trimStart().length
       if (ind <= bodyIndent) break          // 方法体结束
-      if (/\byield\b/.test(l)) { hasYield = true; break }
+      if (/\byield\b/.test(l)) hasYield = true
+      // 只留前 200 行：判「从打包字典里取哪个键」够用，避免把整个方法体驻留内存。
+      if (body.length < 200) body.push(l)
     }
-    if (params.length) cur.methods.push({ name: dm[2], params, hasYield })
+    if (params.length) cur.methods.push({ name: dm[2], params, hasYield, body: body.join('\n') })
   }
   return classes
+}
+
+/**
+ * 方法收一个打包字典（run(self, inputs: dict)）时，从方法体里取出它读取的键。
+ *
+ * 判据是语法事实：`inputs.get("text")` 与 `inputs["text"]`。只认这个方法的形参名，
+ *   同文件里别的字典变量不会命中。没有这一条时，扫描只看得到 `inputs` 一个参数，
+ *   于是把方法判成「不收文本」而整条过滤掉。
+ *
+ * @param {string} body 方法体文本
+ * @param {string[]} params 形参名（不含 self）
+ * @returns {string[]|null} 键名（原样、按出现顺序去重）；不是打包字典方法时为 null
+ */
+function packedDictKeys (body, params) {
+  if (params.length !== 1) return null
+  const name = params[0]
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp('\\b' + esc + '\\s*(?:\\.get\\s*\\(|\\[)\\s*[\'"]([A-Za-z_][\\w-]*)[\'"]', 'g')
+  const keys = []
+  let m
+  while ((m = re.exec(body)) !== null) {
+    if (!keys.includes(m[1])) keys.push(m[1])
+  }
+  return keys.length ? keys : null
 }
 
 /**
@@ -137,7 +164,9 @@ function scanPythonEntries (dir, opts = {}) {
 
     for (const cls of scanClasses(text)) {
       for (const m of cls.methods) {
-        const pseudo = m.params.map((name) => ({ name }))
+        // 打包字典的方法：签名只有一个 dict，参数名与方法体里的键才是真正的入参。
+        const packedKeys = packedDictKeys(m.body, m.params)
+        const pseudo = (packedKeys || m.params).map((name) => ({ name }))
         const scored = scoreFile(file, pseudo)
         // 收文本是必要条件：不收文本的方法不可能是合成入口。
         if (!scored.hasText || scored.score < 2) continue
@@ -159,6 +188,11 @@ function scanPythonEntries (dir, opts = {}) {
           //   参考文本不是独立一类，只能从名单里认（zero_shot 收 prompt_text，
           //   cross_lingual 不收，两者其它条件一样）。
           names: scored.names,
+          // 方法收一个打包字典时，这里写形参名；选中这条入口后名片要声明
+          //   call.pack_kwargs_as，否则宿主会按命名参数逐个传参。
+          packed_kwargs: packedKeys ? m.params[0] : undefined,
+          // 打包字典读取的键（原样）。bind 要写上游认的键名，不能写 norm 后的样子。
+          packed_names: packedKeys || [],
           // 生成器方法：返回方式是 generator，名片要照这个写。
           generator: m.hasYield === true,
         })
