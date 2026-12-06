@@ -39,6 +39,17 @@ test('刷新（同一 id + url）⇒ 会话段恢复', async () => {
   assert.deepStrictEqual(back.depsPlan, { ok: true })
 })
 
+test('第 5 步合成参数保存后读回来（只存不读会让默认值覆盖手改值）', async () => {
+  freshStores()
+  const m = await mod()
+  const values = {
+    text_lang: 'zh', prompt_lang: 'zh', text_split_method: 'cut0', split_bucket: false,
+  }
+  m.saveSession('alpha', URL_A, { paramValues: values })
+  const back = m.loadSession('alpha', URL_A)
+  assert.deepStrictEqual(back.paramValues, values)
+})
+
 test('换 URL（同 id）⇒ 仍是同一台引擎的会话（不失效）', async () => {
   freshStores()
   const m = await mod()

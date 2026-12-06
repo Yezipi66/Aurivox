@@ -129,6 +129,8 @@ export function loadSession (id, url) {
     refAudio: v.refAudio || '',
     refText: v.refText || '',
     device: v.device || null,
+    // 第 5 步的合成参数：按名片默认值初始化后，会话段里的手改值覆盖在上面。
+    paramValues: (v.paramValues && typeof v.paramValues === 'object') ? v.paramValues : {},
     checksOpen: v.checksOpen === true,
     overviewOpen: v.overviewOpen !== false,
     rightOpen: v.rightOpen !== false,
