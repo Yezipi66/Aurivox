@@ -32,6 +32,30 @@ const PLATFORM_BASE_PYTHON = '3.11'
 const PYTHON_VERSION_POOL = ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
 
 /**
+ * 本机预编译的 wheel 目录（tools/wheels）：放不走标准发行渠道、需要 C/C++ 编译器
+ * 才能从源码装的包（jieba_fast、pyopenjtalk 这类），让没装编译器的机器也能离线装上。
+ * tools/deploy/bootstrap.js 部署安装时已经这样做（见那里的 WHEELS 常量与
+ * --find-links 用法）；向导走的是另一条独立的安装路径，原来没有这一步。装到这类包
+ * 时会现场编译，缺编译器的机器上报 "Microsoft Visual C++ 14.0 or greater is required"
+ * 之类的错误而失败，即便仓库里已经放着一份能直接用的预编译轮子。
+ *
+ * 找不到项目根（没有 server.js 锚点，例如测试用的临时目录）、或 tools/wheels 不存在 /
+ * 是空目录，返回 []，不改变调用方的行为。
+ *
+ * @param {string} dir 引擎目录，用来向上找项目根
+ * @returns {string[]} ['--find-links', wheelsDir] 或 []
+ */
+function localWheelsFindLinks (dir) {
+  let root
+  try { root = projectRoot(dir) } catch (e) { return [] }
+  if (!root) return []
+  const wheelsDir = path.join(root, 'tools', 'wheels')
+  let whl = []
+  try { whl = fs.readdirSync(wheelsDir).filter((f) => f.endsWith('.whl')) } catch (e) { return [] }
+  return whl.length ? ['--find-links', wheelsDir] : []
+}
+
+/**
  * 读名片里的 install.env_command 并校验。
  * 返回 {ok:true, argv} 或 {ok:false, code, error}：code 分别是 NO_INSTALL_SECTION（名片没有
  * install 段）、NO_ENV_COMMAND（有 install 段但没写 env_command）、BAD_ENV_COMMAND
@@ -266,7 +290,7 @@ function suggestEnvCommand (dir) {
       whyZh: `上游只有 ${pyproj} ⇒ 用 uv pip install -e . 在 ${cwd} 装它声明的依赖。\n`
         + '上游未提供锁文件，安装版本由上游决定，无法复现。' }
   }
-  return { argv: ['uv', 'pip', 'install', '-r', req], from: req,
+  return { argv: ['uv', 'pip', 'install', '-r', req, ...localWheelsFindLinks(dir)], from: req,
     cwd: req.includes('/') ? req.slice(0, req.indexOf('/')) : '.',
     why: `The upstream uses ${req}${toolOnly.length > 0
       ? ` (its ${toolOnly.join(', ')} declares no project, so it is not an install target)`
