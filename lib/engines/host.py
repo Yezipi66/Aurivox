@@ -263,7 +263,7 @@ def _placeholder_values(profile):
     }
 
 
-def _expand_init_args(init_args, profile):
+def _expand_init_args(init_args, profile, built=None):
     """把 init_args 里的 {占位符} 换成真路径。
 
      不认识的占位符当场抛，不是原样留着，原样留着会变成一个
@@ -272,10 +272,17 @@ def _expand_init_args(init_args, profile):
     if not init_args:
         return {}
     values = _placeholder_values(profile)
+    built = built or {}
     out = {}
     for key, raw in init_args.items():
         if not isinstance(raw, str):
             out[key] = raw
+            continue
+        if raw.startswith("$") and raw[1:] in built:
+            # 整串精确匹配 "$别名"：换成 call.init_chain 构造出来的那个对象
+            #   本身，不是字符串展开。换出来的可能是一个 TTS_Config 实例，
+            #   不是路径，所以必须在走到下面的占位符替换逻辑之前拦住。
+            out[key] = built[raw[1:]]
             continue
         missing = []
 
@@ -314,6 +321,114 @@ def _expand_word(raw, values, where):
             % (where, ", ".join("{%s}" % m for m in missing),
                ", ".join("{%s}" % k for k in sorted(values))))
     return out
+
+
+def _apply_preimport(call, profile):
+    """import 引擎模块之前要做的准备：设环境变量、按顺序预 import 几个模块。
+
+    这是给「原生库对加载顺序敏感」的引擎用的通用出口：某些引擎要求在 import
+    自己的推理类之前，先设好某个环境变量（如 OpenMP 重复运行时的兼容开关），
+    或者先 import 另一个库，否则在部分环境上会在原生层崩溃，连 Python 的
+    traceback 都拿不到。这件事和具体引擎无关：平台怎么起一个 Python 进程、
+    import 顺序该怎么摆，是契约该管的范畴，不该逼着接入者去改引擎自己的源码，
+    改了就是平台欠引擎作者一笔「为了配合这一个宿主，多了一段和上游不一致的分叉」。
+
+    preimport_env：环境变量名 -> 值（值里的 {占位符} 会展开，同 init_args）。
+      用 setdefault：平台或使用者已经设过的值不覆盖，名片只兜底，不抢所有权。
+    preimport_modules：模块名列表，按顺序逐个 import，在设完环境变量之后、
+      在 import call.module 之前。导入失败就是加载失败，走 _load_python
+      已有的 (Exception, SystemExit) 处理，不在这里额外吞错误。
+    """
+    values = _placeholder_values(profile)
+    for key, raw in (call.get("preimport_env") or {}).items():
+        val = _expand_word(str(raw), values, "call.preimport_env.%s" % key)
+        os.environ.setdefault(key, val)
+        _status("%s preimport_env %s=%s (setdefault)\n" % (BANNER, key, val))
+    for mod_name in call.get("preimport_modules") or []:
+        _status("%s preimport %s\n" % (BANNER, mod_name))
+        __import__(mod_name)
+
+
+def _apply_append_sys_path(call, profile):
+    """按 call.append_sys_path 把目录追加到 sys.path 末尾，不插到最前面。
+
+    与 main() 里 runtime.verify.sys_path 的 insert(0, ...) 刻意相反：那条路
+    给的是“优先于别的同名顶层模块”，这里给的是“能解析得到裸 import，但不
+    遮蔽已经在 sys.path 前面的同名顶层模块”。有些引擎自己的子目录下有
+    text/tools/module/configs 这类通用名字的目录，插到最前面会遮蔽掉别的
+    正常依赖包里的同名顶层模块，必须追加到末尾。
+    """
+    values = _placeholder_values(profile)
+    for raw in call.get("append_sys_path") or []:
+        p = _expand_word(str(raw), values, "call.append_sys_path")
+        if p not in sys.path:
+            sys.path.append(p)
+            _status("%s append_sys_path += %s\n" % (BANNER, p))
+
+
+def _expand_scalar(raw, profile):
+    """把一个标量值里的 {占位符} 换成真路径；不是字符串的原样返回。"""
+    if not isinstance(raw, str):
+        return raw
+    return _expand_word(raw, _placeholder_values(profile), "call.init_chain")
+
+
+def _run_init_chain(call, profile):
+    """按 call.init_chain 顺序构造中间对象，供最终 call.init_args 用 "$别名" 引用。
+
+    每一步：{"as": 别名, "module":, "class":, "init_args": {...}, "set_attrs": {...}}。
+    有些上游类（如 GPT-SoVITS 的 TTS_Config）构造完之后还要改它身上的属性，
+    改完才喂给下一层构造函数。通用宿主原来的一次性 klass(**init_args) 表达
+    不了这种“先配置、再构造”，这里补这一级。
+
+    不支持链内互相引用：目前只有“上一步的产物被最终 init_args 引用”这一种
+    需求，没有需要链内交叉引用的真实例子，先不做，避免过度设计。
+    """
+    built = {}
+    for i, step in enumerate(call.get("init_chain") or []):
+        alias = step["as"]
+        mod = __import__(step["module"], fromlist=[step["class"]])
+        klass = getattr(mod, step["class"])
+        init_args = _expand_init_args(step.get("init_args"), profile)
+        _status("%s init_chain[%d] constructing %s(%s)\n" % (
+            BANNER, i, step["class"], ", ".join(sorted(init_args))))
+        obj = klass(**init_args)
+        for attr, raw in (step.get("set_attrs") or {}).items():
+            setattr(obj, attr, _expand_scalar(raw, profile))
+        built[alias] = obj
+    return built
+
+
+def _apply_param_aliases(call, kwargs):
+    """call.param_aliases：把调用期参数名折成上游真正认的参数名。
+
+    这不是 call.maps（界面词汇 -> 调用期参数名，在 Node 侧完成）：到这里
+    kwargs 已经是调用期参数，这一步只解决“同一个调用期参数在上游代码里换了
+    名字”这种情况（比如某个参数的规范名是 if_sr，上游真正的方法参数叫
+    super_sampling）。折错方向的后果是静默的：上游方法悄悄忽略一个它不认识
+    的多余键，用户打开开关、点生成，声音一点不变，不报任何错。
+    """
+    for old, new in (call.get("param_aliases") or {}).items():
+        if old in kwargs:
+            kwargs[new] = kwargs.pop(old)
+
+
+def _apply_hook(hook_cfg, bind_source):
+    """执行 call.hooks.before / call.hooks.after 声明的一次钩子调用。
+
+    hook_cfg: {"module":, "function":, "bind": {钩子参数名: 调用期参数名}}。
+    bind_source 是一份只读的调用期参数快照：钩子参数名对应的调用期参数名在
+    里面缺失、或被判定为“没给”（见 _is_absent）时，这个钩子参数就不传，让
+    钩子自己的默认值生效，不编一个空值糊弄它。
+    """
+    mod = __import__(hook_cfg["module"], fromlist=[hook_cfg["function"]])
+    fn = getattr(mod, hook_cfg["function"])
+    hook_kwargs = {}
+    for hook_arg, call_time_name in (hook_cfg.get("bind") or {}).items():
+        val = bind_source.get(call_time_name)
+        if not _is_absent(val):
+            hook_kwargs[hook_arg] = val
+    fn(**hook_kwargs)
 
 
 # call.bind 的槽位。与 lib/engines/hostProfile.js 的 BIND_SLOTS 同一张表，有测试盯着两边一致。
@@ -656,6 +771,9 @@ class Engine(object):
         self.infer_lock = threading.Lock()
         self.busy = False
         self.served = 0
+        # 热切换权重：call.weight_setters 里每个参数名上次真正切成了哪个值。
+        #   同一把 infer_lock 内读写，天然串行，不需要再加锁。
+        self._weights_applied = {}
 
     # -- 加载 ---------------------------------------------------------------
     def load(self):
@@ -691,6 +809,9 @@ class Engine(object):
     def _load_python(self):
         t0 = time.time()
         try:
+            # 原生库对加载顺序敏感的引擎，在这里设好环境变量、预 import 好依赖。
+            _apply_append_sys_path(self.call, self.profile)
+            _apply_preimport(self.call, self.profile)
             module_name = self.call["module"]
             class_name = self.call["class"]
             mod = __import__(module_name, fromlist=[class_name])
@@ -702,7 +823,8 @@ class Engine(object):
                 BANNER, module_name.split(".")[0],
                 getattr(root_mod, "__file__", "?")))
 
-            init_args = _expand_init_args(self.call.get("init_args"), self.profile)
+            built = _run_init_chain(self.call, self.profile)
+            init_args = _expand_init_args(self.call.get("init_args"), self.profile, built)
             _status("%s constructing %s(%s)\n" % (
                 BANNER, class_name, ", ".join(sorted(init_args))))
             self.obj = klass(**init_args)
@@ -902,6 +1024,7 @@ class Engine(object):
         # 空值不往下游传：与 cli 形态同一条判据（见 _is_absent）。空串作为 kwargs
         #   到了上游常常是「有一个空路径」或「有一段空文本」，比不传更容易出错。
         kwargs = {k: v for k, v in call_params.items() if not _is_absent(v)}
+        _apply_param_aliases(self.call, kwargs)
         kwargs[bind["text"]] = text
         # 方法级 requires_ref_audio=False（用内置音色，不要参考音频），而顶层 bind
         # 有 ref_audio ⇒ merge 之后 merged 仍带它 ⇒ 宿主把参考音频塞进
@@ -954,6 +1077,27 @@ class Engine(object):
                     if up:
                         kwargs[up] = ""
 
+        # 权重热切换：call.weight_setters 把某个调用期参数名（如 gpt_model）接到上游对象
+        #   的一个方法（如 init_t2s_weights(weights_path=...)）上。这个参数因此有两副身份：
+        #   平台眼里它是一次推理的普通参数，上游眼里它根本不是 run()/推理方法的参数，
+        #   是另一条「先调一下再推理」的指令。宿主在这里把它从 kwargs 里摘出来，摘完
+        #   kwargs 就只剩推理方法真正认的那些键，method(**kwargs) 不会收到一个它不认识的词。
+        #   值跟上次切成的一样就不重复切：引擎一次只装得下一份，白切一次只是浪费时间，
+        #   不是错误，但每次都切完全不省：缓存就是为了省这个。
+        #   必须在 infer_lock 内：调用方已经持锁（do_POST 的 with eng.infer_lock），
+        #   「切权重」与「推理」天然排成一队，不会有另一个请求在切到一半时闯进来推理。
+        weight_setters = self.call.get("weight_setters") or {}
+        for pname, setter in weight_setters.items():
+            if pname not in kwargs:
+                continue
+            value = kwargs.pop(pname)
+            if _is_absent(value):
+                continue
+            if self._weights_applied.get(pname) == value:
+                continue
+            getattr(self.obj, setter["method"])(**{setter["arg"]: value})
+            self._weights_applied[pname] = value
+
         out_path = None
         out_dir = None
         if returns == "file":
@@ -979,30 +1123,72 @@ class Engine(object):
                     # 必须在调用之前播，且在同一把锁内：调用方已经持锁。
                     seed_info = self.seed_plan.apply(seed)
 
-            t0 = time.time()
-            result = method(**kwargs)
-            elapsed = time.time() - t0
+            # call.hooks：调用前后各执行一次的副作用通道（设置/清理全局状态这类，
+            #   根本不是上游推理方法的参数，字段描述不了「这是数据」，只能描述
+            #   「这是一个动作」）。before 失败不阻断合成，只是这一次的旁路功能
+            #   不生效；after 只在 before 真正生效时才配对执行。
+            hooks = self.call.get("hooks") or {}
+            before_hook = hooks.get("before")
+            after_hook = hooks.get("after")
+            hook_bind_source = dict(kwargs)
+            hook_active = False
+            if before_hook:
+                try:
+                    _apply_hook(before_hook, hook_bind_source)
+                    hook_active = True
+                except Exception as exc:
+                    _status("%s WARNING call.hooks.before 执行失败（%r），"
+                            "本次不生效，继续合成\n" % (BANNER, exc))
+                for name in before_hook.get("consumes") or []:
+                    # 这些调用期参数只是喂给钩子的旁路输入，不是上游推理方法
+                    #   的参数：留着不摘，会在下面打包进 kwargs 时带出一个
+                    #   上游根本不认的多余键。
+                    kwargs.pop(name, None)
 
-            if returns == "file":
-                with open(out_path, "rb") as fh:
-                    data = fh.read()
-                if not data:
-                    raise RuntimeError("%s wrote an empty file" % self.call["class"])
-            elif returns == "dir":
-                data = _pick_audio_in_dir(out_dir, self.call["class"])
-            elif returns == "generator":
-                # 采样率的取值顺序见 _collect_generator；取到的是哪一个来源，
-                #   随结果记进 meta 与响应头，兜底值不冒充引擎给的值。
-                data, _rate, rate_source = _collect_generator(
-                    result, method_label, self._generator_rate_fallbacks())
-            else:
-                data = result
-                if not isinstance(data, (bytes, bytearray)):
-                    raise RuntimeError(
-                        'call.returns 写的是 "bytes"，但 %s.%s 返回的是 %s'
-                        % (self.call["class"], method_label.split('.')[-1],
-                           type(data).__name__))
-                data = bytes(data)
+            # call.pack_kwargs_as：上游推理方法不是逐个参数接收，是收一个打包好的
+            #   dict（如 GPT-SoVITS 的 run(self, inputs: dict)）。到这一步 kwargs 已经是
+            #   「最终会发给上游的那一份」（bind、blank_when、权重热切换的摘除都做完了），
+            #   原样整个塞进这一个参数名，不是另起一份：塞两份就会有一份漏了更新。
+            pack_key = self.call.get("pack_kwargs_as")
+            if pack_key:
+                kwargs = {pack_key: kwargs}
+
+            try:
+                t0 = time.time()
+                result = method(**kwargs)
+                elapsed = time.time() - t0
+
+                if returns == "file":
+                    with open(out_path, "rb") as fh:
+                        data = fh.read()
+                    if not data:
+                        raise RuntimeError("%s wrote an empty file" % self.call["class"])
+                elif returns == "dir":
+                    data = _pick_audio_in_dir(out_dir, self.call["class"])
+                elif returns == "generator":
+                    # 采样率的取值顺序见 _collect_generator；取到的是哪一个来源，
+                    #   随结果记进 meta 与响应头，兜底值不冒充引擎给的值。
+                    #   每块的形状由 call.generator_item 声明，没写就是宿主原生认的 dict 形状。
+                    data, _rate, rate_source = _collect_generator(
+                        result, method_label, self._generator_rate_fallbacks(),
+                        item_shape=self.call.get("generator_item") or "dict")
+                else:
+                    data = result
+                    if not isinstance(data, (bytes, bytearray)):
+                        raise RuntimeError(
+                            'call.returns 写的是 "bytes"，但 %s.%s 返回的是 %s'
+                            % (self.call["class"], method_label.split('.')[-1],
+                               type(data).__name__))
+                    data = bytes(data)
+            finally:
+                # 清理失败不影响已经生成的音频，静默吞掉：跟权重热切换那条路
+                #   同一个克制程度，不借题发挥把一次旁路清理的失败升级成整次
+                #   请求的失败。
+                if hook_active and after_hook:
+                    try:
+                        _apply_hook(after_hook, hook_bind_source)
+                    except Exception:
+                        pass
 
             meta = _wav_meta(data)
             # 播了什么必须记下来。只播不记，就分不清「播了」和「以为播了」。
@@ -1108,7 +1294,51 @@ def _object_rate(obj):
     return None
 
 
-def _collect_generator(result, call_desc, fallbacks=None):
+# 每一块的形状。两个形状的编码约定不同，不能互换：
+#   "dict"            {"tts_speech": float_tensor_or_list, "sample_rate": N}（CosyVoice 这一类）
+#                     音频是归一化浮点 [-1, 1]，宿主负责缩放成 int16（× 32767）。
+#   "tuple_sr_audio"  (int_sample_rate, numpy_int16_array)（GPT-SoVITS 的 TTS.run() 就是这样）
+#                     音频已经是 int16 整数，宿主直接夹限即可，不许再乘 32767：
+#                     否则会将 PCM 整数值当成浮点再放大，输出爆音。
+# 新形状要进来就得先在这张表报到，而不是在 _unpack_generator_item 里悄悄多认一种，
+# 免得将来再来一种形状时，没人知道这个函数已经认了几种。
+GENERATOR_ITEM_SHAPES = ("dict", "tuple_sr_audio")
+
+
+def _unpack_generator_item(item, call_desc, item_shape):
+    """按声明的形状从一块产出里取出 (音频, 采样率, already_int16)。
+
+    already_int16 = True  音频已经是 int16 整数，调用方直接夹限，不再乘 32767。
+    already_int16 = False 音频是归一化浮点 [-1, 1]，调用方负责缩放。
+    采样率没有就是 None。
+    """
+    if item_shape not in GENERATOR_ITEM_SHAPES:
+        raise RuntimeError(
+            "call.generator_item 写的是 %r，宿主认得的是：%s"
+            % (item_shape, " / ".join(GENERATOR_ITEM_SHAPES)))
+    if item_shape == "tuple_sr_audio":
+        if not (isinstance(item, (tuple, list)) and len(item) == 2):
+            raise RuntimeError(
+                "%s 吐出来的不是 (采样率, 音频) 二元组（是 %s），这一段按 tuple_sr_audio 形状写的"
+                % (call_desc, type(item).__name__))
+        rate_raw, speech = item
+        # tuple_sr_audio：音频已经是 int16（见 GENERATOR_ITEM_SHAPES 注释），直接夹限不缩放。
+        return speech, _positive_rate(rate_raw), True
+    if not isinstance(item, dict):
+        raise RuntimeError(
+            "%s 吐出来的不是 dict（是 %s），这一段按 dict 形状写的"
+            % (call_desc, type(item).__name__))
+    speech = item.get("tts_speech")
+    if speech is None:
+        # 静默跳过 = 音频缺一段而你不知道是哪一段
+        raise RuntimeError(
+            "%s 吐出来的 item 里没有 tts_speech（键有：%s）"
+            % (call_desc, ", ".join(sorted(item)) or "空"))
+    # dict：tts_speech 是归一化浮点 tensor，调用方负责缩放成 int16。
+    return speech, _positive_rate(item.get("sample_rate")), False
+
+
+def _collect_generator(result, call_desc, fallbacks=None, item_shape="dict"):
     """把上游的生成器收成一个 WAV 字节流，返回 (字节, 采样率, 来源)。
 
      为什么要有第三种形态
@@ -1122,7 +1352,8 @@ def _collect_generator(result, call_desc, fallbacks=None):
       每个非标准引擎配一个 wrapper，两套实现迟早分叉。
 
      收的规则：
-      - 每个 item 是 dict，取 `tts_speech`（torch tensor 或数值序列）
+      - 每个 item 的形状由 item_shape 声明（见 GENERATOR_ITEM_SHAPES），取出 (音频, 采样率)；
+        "dict" 取 `tts_speech`（torch tensor 或数值序列）；"tuple_sr_audio" 是二元组本身。
       - 有几块就拼几块，不假设「只有一块」：上游改了就静默截断
       - 采样率按这个顺序取，取到即停：
           1) item 自带的 sample_rate（各块必须一致，不一致说明上游坏了，拼起来会变调）
@@ -1135,24 +1366,14 @@ def _collect_generator(result, call_desc, fallbacks=None):
     chunks = []
     item_rates = []
     for item in result:
-        if not isinstance(item, dict):
-            raise RuntimeError(
-                "%s 吐出来的不是 dict（是 %s），这一段按 dict 形状写的"
-                % (call_desc, type(item).__name__))
-        speech = item.get("tts_speech")
-        if speech is None:
-            # 静默跳过 = 音频缺一段而你不知道是哪一段
-            raise RuntimeError(
-                "%s 吐出来的 item 里没有 tts_speech（键有：%s）"
-                % (call_desc, ", ".join(sorted(item)) or "空"))
-        r = _positive_rate(item.get("sample_rate"))
+        speech, r, already_int16 = _unpack_generator_item(item, call_desc, item_shape)
         if r is not None:
             if item_rates and r != item_rates[0]:
                 raise RuntimeError(
                     "%s 中途换了采样率（%s → %s）：拼起来会变调"
                     % (call_desc, item_rates[0], r))
             item_rates.append(r)
-        chunks.append(speech)
+        chunks.append((speech, already_int16))
     if not chunks:
         raise RuntimeError("%s 一个字节都没吐（生成器是空的）" % call_desc)
 
@@ -1169,8 +1390,15 @@ def _collect_generator(result, call_desc, fallbacks=None):
         torch = None
 
     waves = []
-    for t in chunks:
-        if torch is not None and isinstance(t, torch.Tensor):
+    for t, already_int16 in chunks:
+        if already_int16:
+            # 数据已经是 int16 整数，只需要夹限，不许再缩放。
+            #   喂给它一个 int16 值再乘 32767 = 把 1000 变成 32,767,000，
+            #   夹到 ±32768 后几乎每个采样点都顶满，输出爆音。
+            x = array.array("h")
+            for v in t:
+                x.append(max(-32768, min(32767, int(v))))
+        elif torch is not None and isinstance(t, torch.Tensor):
             flat = t.detach().to("cpu").reshape(-1)
             # 浮点 → int16：乘 32767 再夹。 不写 32768
             # 那个在 +1.0 时会溢出成 -32768（那一格 audible 的「咔」）。
@@ -1181,9 +1409,12 @@ def _collect_generator(result, call_desc, fallbacks=None):
                 iv = int(round(float(v) * 32767.0))
                 x.append(max(-32768, min(32767, iv)))
         waves.append(x)
+    # 单块时直接用那一块，省一次拷贝；多块时必须从空数组开始再把每一块都拼进去。
+    #   从 waves[1:] 开始拼会把第一块原样丢掉。不报错、不告警，流式产出的头一段
+    #   音频就这样消失了，只有细听才能发现。
     data = waves[0] if len(waves) == 1 else array.array("h")
     if len(waves) > 1:
-        for w in waves[1:]:
+        for w in waves:
             data.extend(w)
 
     buf = io.BytesIO()
