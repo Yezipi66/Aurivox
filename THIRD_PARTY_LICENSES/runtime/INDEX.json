@@ -37,6 +37,13 @@
       "license_file": "pyopenjtalk.LICENSE.txt",
       "bundled": true,
       "description": "Prebuilt cp311/win_amd64 wheel (wrapper MIT; bundles modified OpenJTalk / hts_engine_API under their own BSD-style licenses)."
+    },
+    {
+      "component": "opencc",
+      "license": "Apache-2.0",
+      "license_file": "opencc.LICENSE.txt",
+      "bundled": true,
+      "description": "Prebuilt cp311/win_amd64 wheel shipped in the distribution. Unlike jieba_fast/pyopenjtalk, fetched directly from PyPI (not compiled locally) \u2014 PyPI now ships this wheel for 1.4.2."
     }
   ]
 }
