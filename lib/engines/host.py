@@ -2054,7 +2054,8 @@ def main():
     # 读它等于永远 += []，最后死在 ModuleNotFoundError。
     # 用的是校验块的路径不是笔误：注册时的第一道校验导入哪条路径，
     # 宿主就必须加载哪条路径，否则验的和跑的不是同一个模块。
-    for ap in _sys_path_dirs(profile):
+    sys_path_dirs = _sys_path_dirs(profile)
+    for ap in sys_path_dirs:
         if ap in sys.path:
             sys.path.remove(ap)
         sys.path.insert(0, ap)
@@ -2088,7 +2089,7 @@ def main():
                ("引擎环境目录=%r" % (profile.get("call") or {}).get("cwd"))
                if cwd else "名片没写引擎环境目录，沿用启动目录"))
     _status("%s python=%s\n" % (BANNER, sys.executable))
-    _status("%s sys_path+=%s\n" % (BANNER, sys_path_decl))
+    _status("%s sys_path+=%s\n" % (BANNER, sys_path_dirs))
     # 运行期环境：PATH 上有平台自带的 ffmpeg（上游 pydub 这类只查 PATH）。
     #   放在 chdir 之后：目录名按平台拼，与 cwd 无关，但印出来的值要能让
     #   人对着现场核对，所以等 cwd 定下来再摆。
