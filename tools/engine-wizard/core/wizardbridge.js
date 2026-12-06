@@ -59,6 +59,40 @@ function extractDownloadCommands (markdown) {
   return OUT
 }
 
+// huggingface.co / modelscope.cn 的仓库页面地址，归一成 {tool, repo, url} 或 null。
+//   抽成独立函数是因为 README/.py/.sh/.ps1 四种来源都要用同一套判断：只要是这两个
+//   站点的仓库页面地址，不管从哪种文件里抓出来的，判「这是不是一个仓库、是哪个」
+//   的标准必须是一份，不能各写一份容易跑偏的拷贝。
+const REPO_URL_RE = /https?:\/\/(?:www\.)?(huggingface\.co|modelscope\.cn)\/[A-Za-z0-9_./-]+/i
+const REPO_URL_SKIP = new Set(['spaces', 'datasets', 'docs', 'api', 'blog', 'models',
+  'collections', 'tasks', 'join', 'settings', 'organizations', 'login', 'pricing',
+  'inference-endpoints', 'studios', 'studies'])
+
+function classifyRepoUrl (rawUrl) {
+  const raw = String(rawUrl || '').replace(/[)\].,;:>'"]+$/, '')
+  if (!REPO_URL_RE.test(raw)) return null
+  let parsed
+  try { parsed = new URL(raw) } catch (e) { return null }
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '')
+  const parts = parsed.pathname.split('/').filter(Boolean)
+  let tool = null
+  let repo = null
+  if (host === 'huggingface.co') {
+    if (parts.length < 2 || REPO_URL_SKIP.has(parts[0].toLowerCase())) return null
+    tool = 'hf'
+    repo = `${parts[0]}/${parts[1]}`
+  } else if (host === 'modelscope.cn') {
+    if (parts.length < 3 || parts[0].toLowerCase() !== 'models') return null
+    if (REPO_URL_SKIP.has(parts[1].toLowerCase())) return null
+    tool = 'modelscope'
+    repo = `${parts[1]}/${parts[2]}`
+  } else {
+    return null
+  }
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return null
+  return { tool, repo, url: tool === 'hf' ? `https://huggingface.co/${repo}` : `https://modelscope.cn/models/${repo}` }
+}
+
 /**
  * 文档正文里的模型仓库网页链接。很多上游不写下载命令，只在文字里贴一个
  * HF / 魔搭的模型页，权重由代码在首次推理时自己拉。这里只认 URL 形状，
@@ -73,27 +107,10 @@ function extractRepoLinks (markdown) {
   const seen = new Set()
   // 只收两段路径；后面的 /tree/main、/resolve/…、查询串都剥掉。
   const RE = /https?:\/\/(?:www\.)?(huggingface\.co|modelscope\.cn)\/[A-Za-z0-9_./-]+/gi
-  const SKIP = new Set(['spaces', 'datasets', 'docs', 'api', 'blog', 'models',
-    'collections', 'tasks', 'join', 'settings', 'organizations', 'login', 'pricing',
-    'inference-endpoints', 'studios', 'studies'])
   for (const m of markdown.matchAll(RE)) {
-    const host = String(m[1] || '').toLowerCase()
-    const raw = String(m[0] || '').replace(/[)\].,;:>'"]+$/, '')
-    let parts = []
-    try { parts = new URL(raw).pathname.split('/').filter(Boolean) } catch (e) { continue }
-    let tool = null
-    let repo = null
-    if (host === 'huggingface.co') {
-      if (parts.length < 2 || SKIP.has(parts[0].toLowerCase())) continue
-      tool = 'hf'
-      repo = `${parts[0]}/${parts[1]}`
-    } else {
-      if (parts.length < 3 || parts[0].toLowerCase() !== 'models') continue
-      if (SKIP.has(parts[1].toLowerCase())) continue
-      tool = 'modelscope'
-      repo = `${parts[1]}/${parts[2]}`
-    }
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) continue
+    const classified = classifyRepoUrl(m[0])
+    if (!classified) continue
+    const { tool, repo, url } = classified
     const key = `${tool}|${repo.toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -103,9 +120,7 @@ function extractRepoLinks (markdown) {
     const lineStart = markdown.lastIndexOf('\n', m.index) + 1
     const lineEnd = markdown.indexOf('\n', m.index)
     const context = markdown.slice(lineStart, lineEnd < 0 ? markdown.length : lineEnd).trim().slice(0, 160)
-    out.push({ tool, repo,
-      url: tool === 'hf' ? `https://huggingface.co/${repo}` : `https://modelscope.cn/models/${repo}`,
-      line, context })
+    out.push({ tool, repo, url, line, context })
   }
   return out
 }
@@ -1393,13 +1408,172 @@ function scriptRepoRows (dir) {
   return out
 }
 
+// .sh / .ps1 脚本里，原生下载命令的样子。认的是「这一行像不像在下载」，
+//   不是某个具体项目取的变量名或函数名。
+const SHELL_NATIVE_DOWNLOAD_RE = { ps1: /Invoke-WebRequest|Invoke-RestMethod/, sh: /\bwget\b|\bcurl\b/ }
+// 变量赋值一个字符串化的 URL：PowerShell 用 $Name = "..."，bash 用 Name="..." 或 Name='...'。
+//   同一个变量在不同分支（switch/if-elif，对应不同镜像站）里会被赋值多次，
+//   全部收集，不只取第一次：这正是「引擎自带脚本」那组候选目前缺的那层细节。
+const SHELL_VAR_ASSIGN_RE = {
+  ps1: /\$(\w+)\s*=\s*"(https?:\/\/[^"]+)"/g,
+  sh: /\b([A-Za-z_][\w]*)=(?:"(https?:\/\/[^"]+)"|'(https?:\/\/[^']+)')/g,
+}
+
+/**
+ * 脚本里自己包的下载壳函数名：函数体内部真的调了下载原生命令才认，不是靠猜
+ * 某个具体的函数名（不同项目各取各的名字，PowerShell 这份叫 Invoke-Download，
+ * bash 那份叫 run_wget_quiet，硬编码任何一个都只服务得了这一个项目）。
+ */
+function customDownloadFuncNames (text, ext) {
+  const names = new Set()
+  if (ext === '.ps1') {
+    for (const m of text.matchAll(/function\s+([\w-]+)\s*\{([\s\S]*?)\n\}/g)) {
+      if (SHELL_NATIVE_DOWNLOAD_RE.ps1.test(m[2])) names.add(m[1])
+    }
+  } else {
+    for (const m of text.matchAll(/\b([\w-]+)\s*\(\)\s*\{([\s\S]*?)\n\}/g)) {
+      if (SHELL_NATIVE_DOWNLOAD_RE.sh.test(m[2])) names.add(m[1])
+    }
+  }
+  return names
+}
+
+// 下载语句里，目标文件名怎么写：PowerShell 的 -OutFile，wget 的 -O。
+//   认不出时退回 URL 的最后一段（wget/curl 不给 -O 就是这个默认行为）。
+function downloadTargetFile (line, url) {
+  const m = line.match(/-OutFile\s+"?([^"\s]+)"?/i) || line.match(/-O\s+"?([^"\s]+)"?/i)
+  if (m) return m[1]
+  try { return decodeURIComponent(new URL(url).pathname.split('/').pop() || '') || null } catch (e) { return null }
+}
+
+/**
+ * 从下载行往下找解压语句，把「下载到哪个文件」和「解压到哪个目录」配对。
+ * 认 Expand-Archive/unzip/tar 这三种原生命令，以及位置参数形式的自定义壳函数
+ * （如 Invoke-Unzip "file.zip" "Dest"），配对靠「同一行提到了那个文件名」，
+ * 不是靠猜解压函数叫什么名字。
+ */
+function findExtractDestination (lines, fromIndex, filename) {
+  if (!filename) return null
+  const esc = filename.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')
+  const mentionsFile = new RegExp('\\b' + esc + '\\b')
+  for (let i = fromIndex; i < Math.min(lines.length, fromIndex + 10); i++) {
+    const line = lines[i]
+    if (!mentionsFile.test(line)) continue
+    if (!/Expand-Archive|unzip|\btar\b|Unzip/i.test(line)) continue
+    let m = line.match(/-DestinationPath\s+"?([^"\s]+)"?/i)
+    if (m) return m[1]
+    // -d / -C 这两个必须大小写敏感：tar 的目录参数永远是大写 -C，unzip 的
+    //   永远是小写 -d，和别的常见命令（python -c / bash -c / sh -c 这类内联
+    //   代码参数）不冲突。若在这两条上加 /i，会把附近一行里任何命令的
+    //   小写 -c（和这里要找的 tar -C 毫不相干）错当成目标目录去匹配，
+    //   截出一段被空白截断的错误结果：一条解压语句附近若恰好有一行内联
+    //   代码调用，截出的目标目录会被那行里的小写 -c 打断，只剩前面不完整
+    //   的一段，不是完整的目录路径。这与具体项目无关：任何脚本只要在
+    //   解压命令附近出现这类通用的内联代码写法，都会踩中同样的坑。
+    m = line.match(/-d\s+"?([^"\s]+)"?/)
+    if (m) return m[1]
+    m = line.match(/-C\s+"?([^"\s]+)"?/)
+    if (m) return m[1]
+    // 位置参数形式（自定义壳函数常见写法）：<命令> "<文件>" "<目标目录>"。
+    const quoted = [...line.matchAll(/"([^"]+)"/g)].map((x) => x[1])
+    const idx = quoted.indexOf(filename)
+    if (idx >= 0 && quoted[idx + 1]) return quoted[idx + 1]
+  }
+  return null
+}
+
+/**
+ * .sh / .ps1 脚本内容里声明的模型仓库下载地址：收集变量赋值、识别下载调用
+ * （原生命令或脚本自己包的壳函数）、把调用里引用的变量名换成实际 URL、
+ * 归一成仓库候选，并尽量追出解压落点。
+ *
+ * 这与 README/.py 的扫描是同一职责在第三种文件类型上的实现：产出同一种
+ * 证据形状（文件+行号+仓库），不写死任何具体脚本的变量名或仓库名。GSV 的
+ * install.sh/install.ps1 只是验证这套逻辑用的样本，不是它认的对象。
+ *
+ * @param {string} dir 引擎目录
+ * @param {string[]} [files] 要扫描的文件名（相对 dir），默认只看 install.sh/install.ps1
+ * @returns {Array<{tool, repo, url, file, line, extract_to}>}
+ */
+function scanShellDownloadUrls (dir, files = ['install.sh', 'install.ps1']) {
+  const out = []
+  for (const rel of files) {
+    let text
+    try { text = fs.readFileSync(path.join(dir, rel), 'utf8') } catch (e) { continue }
+    const ext = path.extname(rel).toLowerCase()
+    const kind = ext === '.ps1' ? 'ps1' : 'sh'
+    const assignRe = SHELL_VAR_ASSIGN_RE[kind]
+    // 变量名 -> 它被赋过的全部 URL（去重），各自带行号。
+    const varUrls = new Map()
+    for (const m of text.matchAll(assignRe)) {
+      const name = m[1]
+      const url = m[2] || m[3]
+      if (!url) continue
+      const line = text.slice(0, m.index).split('\n').length
+      if (!varUrls.has(name)) varUrls.set(name, [])
+      const list = varUrls.get(name)
+      if (!list.some((u) => u.url === url)) list.push({ url, line })
+    }
+    const downloadFuncs = customDownloadFuncNames(text, ext)
+    const nativeRe = SHELL_NATIVE_DOWNLOAD_RE[kind]
+    const funcRes = [...downloadFuncs].map((fn) =>
+      new RegExp('\\b' + fn.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&') + '\\b'))
+    const lines = text.split(/\r?\n/)
+    lines.forEach((line, i) => {
+      const isDownloadLine = nativeRe.test(line) || funcRes.some((re) => re.test(line))
+      if (!isDownloadLine) return
+      const hits = []
+      // 这一行里直接写出来的字面 URL。
+      for (const m of line.matchAll(/https?:\/\/[^\s"')]+/g)) hits.push({ url: m[0], via: 'literal' })
+      // 这一行引用的变量（$Var），换成该变量收集到的全部 URL。
+      for (const m of line.matchAll(/\$(\w+)/g)) {
+        for (const entry of varUrls.get(m[1]) || []) hits.push({ url: entry.url, via: 'variable:' + m[1] })
+      }
+      for (const hit of hits) {
+        const classified = classifyRepoUrl(hit.url)
+        if (!classified) continue
+        const targetFile = downloadTargetFile(line, hit.url)
+        const extractTo = findExtractDestination(lines, i + 1, targetFile)
+        out.push({ ...classified, file: rel, line: i + 1, via: hit.via,
+          target_file: targetFile || null, extract_to: extractTo })
+      }
+    })
+  }
+  // 去重键必须带上目标文件名：同一个仓库被下载好几次、每次取出里面不同
+  //   的一个文件，是真实存在的情况，只按「文件+工具+仓库」去重
+  //   会把后面那条当成重复提及误杀掉，刚好吞掉这次要新增的文件级粒度本身。
+  //   只有「同一文件+同一目标文件名」才算重复提及。
+  const seen = new Set()
+  return out.filter((e) => {
+    const key = e.file + '|' + e.tool + '|' + e.repo + '|' + (e.target_file || '')
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+// 喂给第 3 步「仓库清单」的形状：与 scriptRepoRows/runtimeRepoRows 对齐，
+//   这样三条路径（README/.py、运行时拉取、.sh/.ps1）产出同一种证据，能直接合并。
+function shellRepoRows (dir) {
+  return scanShellDownloadUrls(dir).map((e) => (
+    { tool: e.tool, repo: e.repo, file: e.file, line: e.line, extract_to: e.extract_to }))
+}
+
+// 去重键必须带上 file+line，不能只按「工具+仓库」：同一个仓库被下载好几次、
+//   每次取出里面不同的一个文件时（如 shellRepoRows 产出的结果，同一仓库
+//   下常出现这种情况），只按仓库去重会把后面那条当成重复提及吞掉。这与
+//   scanShellDownloadUrls 内部
+//   那次去重是同一类问题，这次出现在合并三条扫描来源结果的这一层。
+//   三个上游来源（runtimeRepoRows/scriptRepoRows/shellRepoRows）都带着
+//   file 和 line 字段，用它们做去重键不会误伤「同一来源确实提了两次同一条」
+//   的正常去重场景，只会让「同一仓库的不同文件/不同行」被当成不同记录保留。
 function mergeRepoRows (...lists) {
   const out = []
   const seen = new Set()
   for (const list of lists) {
     for (const r of list || []) {
       if (!r || !r.repo) continue
-      const key = String(r.tool) + '|' + r.repo
+      const key = String(r.tool) + '|' + r.repo + '|' + (r.file || '') + '|' + (r.line || '')
       if (seen.has(key)) continue
       seen.add(key)
       out.push(r)
@@ -1704,7 +1878,7 @@ function handleDownloadEntries (req, res) {
   if (!id) { json(res, 400, { ok: false, error: '?id= is required' }); return true }
   const dir = path.join(root, 'engines', id)
   const repos = fs.existsSync(dir)
-    ? mergeRepoRows(runtimeRepoRows(dir, id), scriptRepoRows(dir))
+    ? mergeRepoRows(runtimeRepoRows(dir, id), scriptRepoRows(dir), shellRepoRows(dir))
     : []
   const inList = new Set(repos.map((r) => r.repo))
   json(res, 200, {
@@ -3649,6 +3823,8 @@ module.exports = {
   // 这两个导出给测试：第 3 步「上游自己的下载方式」全靠它们，
   //   让守卫测试能直接验证「拆成三段 + 不猜」。
   extractDownloadCommands, extractRepoLinks, parseDownloadCmd, snapshotSourceOf,
+  classifyRepoUrl, scanShellDownloadUrls, shellRepoRows,
+  mergeRepoRows,
   buildEngineDownloadEntries, expandEngineArgv, scanEngineScriptCandidates, scanRuntimeDownloads,
   runtimeRepoRows, scriptRepoRows, scanScriptDownloadCommands,
   // 导给守卫测试：包名兜底链的两个函数。packageDirsFromEntries 是纯函数可直接验，
