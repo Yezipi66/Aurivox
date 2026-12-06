@@ -10,6 +10,7 @@ import { api } from '../../../web/src/lib/api'
 import DeviceSelect from '../../../web/src/components/common/DeviceSelect'
 import Stage from './Stage'
 import StepCard from './StepCard'
+import SynthRequestPanel, { initialRequestValues } from './SynthRequestPanel'
 import { REF_MIME } from './paramDrop'
 import { MEASURE_POLL_MS, measureStageLabel, formatElapsed, measureRunning } from './measureProgress'
 import { readSse } from './downloadRunner'
@@ -47,6 +48,11 @@ export function StepVerify ({ id, escape, frame }) {
   //   这里填的是平台的词，后端照名片 maps 换成引擎的参数名（core/measure.js 的 toEngineWords）。
   const [refAudio, setRefAudio] = useState(saved.refAudio || '')
   const [refText, setRefText] = useState(saved.refText || '')
+  // 合成参数：字段表与默认值都来自名片的 profile（param_schema / defaults），
+  //   与 9886 生成页同一份来源。初始值取名片默认值，会话段里存过的手改值覆盖在上面。
+  //   这些值随 synthRequest() 一起发出，A 级与试运行用的是同一份参数。
+  const [synthProfile, setSynthProfile] = useState(null)
+  const [paramValues, setParamValues] = useState(saved.paramValues || {})
   // 右侧参考音频侧栏：资产在 assets/<voice>/ 下，向导直接读盘（/wizard/assets/*），
   //   不要求平台后端（9886）已启动。取法与 9886 侧栏一致：切片自带对齐文本，
   //   原始音频按文件名取 raw_opt.list 的转写。
@@ -115,6 +121,13 @@ export function StepVerify ({ id, escape, frame }) {
     if (refText.trim()) r.reference_text = refText.trim()
     // 设备按「选了什么」原样送回去，不在这里转成命令行写法
     if (device && device.kind && device.kind !== 'auto') r.device = device
+    // 名片声明的参数：空值与空数组不发，与平台 payload 的判据一致。
+    //   这些键都落在 call_time 里，宿主只收名片声明过的参数。
+    for (const [k, v] of Object.entries(paramValues || {})) {
+      if (v === undefined || v === null || v === '') continue
+      if (Array.isArray(v) && v.length === 0) continue
+      r[k] = v
+    }
     return r
   }
 
@@ -232,15 +245,38 @@ export function StepVerify ({ id, escape, frame }) {
     return undefined
   }, [id])
 
+  // 名片声明的参数：读一次 profile，按 schema + defaults 建字段表并初始化取值。
+  //   初值 = 名片默认值，会话段里存过的手改值覆盖它；只覆盖当前字段表里还在的键，
+  //   名片改了以后消失的参数不留在请求里。
+  useEffect(() => {
+    if (!id) return undefined
+    let live = true
+    fetch(`/wizard/profile/${encodeURIComponent(id)}`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (!live || !j || !j.ok || !j.profile) return
+        setSynthProfile(j.profile)
+        const base = initialRequestValues(j.profile)
+        const kept = (loadSession(id) || {}).paramValues || {}
+        const next = { ...base }
+        for (const k of Object.keys(base)) {
+          if (kept[k] !== undefined) next[k] = kept[k]
+        }
+        setParamValues(next)
+      })
+      .catch(() => { /* 读不到 profile 时保持空面板，不阻断文本与参考音频 */ })
+    return () => { live = false }
+  }, [id])
+
   // 写回会话段：使用者填的与视图开合按引擎存，切页重挂接回来。
   //   id 由空变真（刚克隆完）时首帧还没有可归属的引擎，等下一帧再写。
   useEffect(() => {
     if (!id) return
     saveSession(id, '', {
-      synthText, refAudio, refText, device,
+      synthText, refAudio, refText, device, paramValues,
       checksOpen, overviewOpen, rightOpen, rightFull,
     })
-  }, [id, synthText, refAudio, refText, device, checksOpen, overviewOpen, rightOpen, rightFull])
+  }, [id, synthText, refAudio, refText, device, paramValues, checksOpen, overviewOpen, rightOpen, rightFull])
 
   // 侧栏的音色列表：读平台的注册表 data/voices.json（/wizard/assets/voices 直接读盘）。
   //   底模没有资产目录，默认落到第一个音色，进这一步右侧就有东西可拖，不必先选一次。
@@ -1317,6 +1353,11 @@ export function StepVerify ({ id, escape, frame }) {
                 placeholder={t('Transcript of the reference audio (if the engine requires it)', '参考音频对应文本（引擎需要时填写）')}
                 style={{ marginTop: 6 }}
               />
+              {/* 合成参数：与 9886 生成页同一套控件与字段来源。
+                  放在按钮之前，是因为 A 级与试运行都读这里；参数没填对时，
+                  先看见它再点运行，比运行结束后再看失败原因少一轮。 */}
+              <SynthRequestPanel profile={synthProfile} values={paramValues}
+                onChange={setParamValues} />
               <button
                 className="btn btn-sm btn-primary"
                 type="button"
