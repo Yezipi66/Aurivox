@@ -1,5 +1,5 @@
 // scanDeclaredPostActions：从上游安装脚本扫出解压与建目录建议，只提建议不当事实。
-// 依据上游 GPT-SoVITS install.sh / install.ps1 的真实写法构造用例。
+// 具体写法按上游安装脚本的真实用法整理，fixture 沿用同样形状。
 const { test } = require('node:test')
 const assert = require('node:assert')
 const fs = require('node:fs')

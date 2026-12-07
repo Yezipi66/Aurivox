@@ -319,7 +319,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
     return n
   })
   // 展示用的仓库分组：同一个仓库常以好几个不同文件/不同行出现在候选里
-  //   （如 install.sh 拉的 pretrained_models.zip 与 G2PWModel.zip 同属一个
+  //   （如 install.sh 拉的 pretrained_models.zip 与 package.zip 同属一个
   //   仓库，经 install.ps1/install.sh 两个文件、HF/ModelScope 两个镜像各
   //   再乘二，一个仓库能摊出十几行，刷屏到很难找到要的那一条）。
   //   只在展示层按仓库名折叠分组，不改 runtimeRepos 本身：下载走的仍是
@@ -1256,7 +1256,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                               <div key={'ex' + i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
                                 <span className="badge badge-neutral">extract</span>
                                 <input className="control" style={{ flex: 1, minWidth: 140 }} value={x.archive}
-                                  placeholder="G2PWModel.zip"
+                                  placeholder="package.zip"
                                   onChange={(e) => setPostDraft((d) => {
                                     const n = { ...d, extract: d.extract.slice() }
                                     n.extract[i] = { ...n.extract[i], archive: e.target.value }
@@ -1264,7 +1264,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                                   })} />
                                 <span className="field-hint" style={{ margin: 0 }}>{'->'}</span>
                                 <input className="control" style={{ flex: 1, minWidth: 140 }} value={x.to}
-                                  placeholder="GPT_SoVITS/text"
+                                  placeholder="text"
                                   onChange={(e) => setPostDraft((d) => {
                                     const n = { ...d, extract: d.extract.slice() }
                                     n.extract[i] = { ...n.extract[i], to: e.target.value }
@@ -1280,7 +1280,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                               <div key={'md' + i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
                                 <span className="badge badge-neutral">mkdir</span>
                                 <input className="control" style={{ flex: 1, minWidth: 200 }} value={d}
-                                  placeholder="GPT_SoVITS/pretrained_models/fast_langdetect"
+                                  placeholder="sub/dir"
                                   onChange={(e) => setPostDraft((p) => {
                                     const n = { ...p, mkdir: p.mkdir.slice() }
                                     n.mkdir[i] = e.target.value

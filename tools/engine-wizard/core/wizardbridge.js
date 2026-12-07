@@ -1906,7 +1906,7 @@ function handleDownloadEntries (req, res) {
 // 第 3 步「下载后处理」编辑区的数据源：当前名片声明 + 从上游安装脚本扫出来的建议。
 //   建议只是预填，名片里的声明是唯一事实源；两个端点共用同一份构造。
 // 名片的 models 段有两种落位：顶层 models（现行名片）与 registration.models
-//   （早期注册式包装，盘上的 GSV 名片就是这一种）。读写都认两种，声明跟着
+//   （早期注册式包装，盘上现存的名片就是这一种）。读写都认两种，声明跟着
 //   已有的 models 段走：有顶层 models 写顶层，否则写 registration.models。
 function manifestModelsOf (man) {
   if (!man || typeof man !== 'object') return null

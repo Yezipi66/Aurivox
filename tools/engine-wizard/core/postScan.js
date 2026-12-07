@@ -3,7 +3,7 @@
 // 从引擎目录里的上游安装脚本（install.sh / install.ps1）扫出解压与建目录动作，
 // 给第 3 步的「下载后处理」编辑区做预填建议。扫描只提建议，名片里的声明才是
 // 事实源：手填的权威，预填只是省事。
-// 识别的写法（与上游 GPT-SoVITS install.sh / install.ps1 实际用的那几种对齐）：
+// 识别的写法按上游安装脚本的常见用法整理：
 //   sh: unzip [opts] <archive> -d <dest>；tar -x?z? <archive> -C <dest>；mkdir -p <dirs>
 //   ps1: Expand-Archive [-Path] <archive> [-DestinationPath] <dest>；
 //        Invoke-Unzip "<archive>" "<dest>"；New-Item -ItemType Directory ... -Path <dirs>
@@ -94,7 +94,7 @@ function scanLines (text, out) {
 }
 
 // 扫引擎目录的上游安装脚本，返回 { extract: [{archive, to}], mkdir: [相对路径] }。
-// 脚本不存在或读不了时返回空结果，不抛错：建议缺失不是故障。
+// 脚本不存在或不可读时返回空结果，不抛错：建议缺失不是故障。
 function scanDeclaredPostActions (dir) {
   const out = { extract: [], mkdir: [] }
   for (const name of ['install.sh', 'install.ps1']) {
