@@ -118,6 +118,16 @@ define('fetch', async (url) => {
 const { StepVerify } = loadJsx('StepVerify.jsx', {
   react: React,
   'web/src/lib/i18n': { __esModule: true, useT: () => ({ t: (en, zh) => zh || en, lang: 'zh' }) },
+  './SynthRequestPanel': { __esModule: true, default: () => null },
+  './requestFields': loadJsx('requestFields.js', {
+    'web/src/lib/langOptions': {
+      __esModule: true,
+      TARGET_LANG_OPTIONS: [
+        { value: 'all_zh', label: { en: 'Chinese', zh: '\u4e2d\u6587' } },
+        { value: 'en', label: { en: 'English', zh: 'English' } },
+      ],
+    },
+  }),
   'components/common/Player': {
     __esModule: true,
     Player: () => null,

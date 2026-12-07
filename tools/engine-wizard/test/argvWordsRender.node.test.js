@@ -30,7 +30,10 @@ function loadJsx (file, stubs) {
 
 // 位置参数那张表与名字归一化在 scanAutofill 里，加载真的那一份：
 //   换成替身等于测了一张假的映射表。
-const scanAutofill = loadJsx('scanAutofill.js', { './paramShape.js': loadJsx('paramShape.js', {}) })
+const scanAutofill = loadJsx('scanAutofill.js', {
+  './paramShape.js': loadJsx('paramShape.js', {}),
+  './weightsField.js': loadJsx('weightsField.js', {}),
+})
 
 const ArgvWords = loadJsx('ArgvWords.jsx', {
   react: React,

@@ -62,7 +62,11 @@ async function mutateAndProbe (src, patchFn, probe) {
   bump += 1
   // 私有临时目录 + 原名：相对 import（./useInstallSession.js）才不会断
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'wizard-mut-'))
-  const copy = path.join(sandbox, path.basename(src))
+  // 被测文件放进三层嵌套目录：'../../../lib/...' 这类引用按模块自身目录解析，
+  //   嵌套三层后正好落回沙盒根的 lib/，不用污染沙盒外。
+  const nest = path.join(sandbox, 'a', 'b', 'c')
+  fs.mkdirSync(nest, { recursive: true })
+  const copy = path.join(nest, path.basename(src))
   try {
     fs.writeFileSync(copy, mutated, 'utf8')
     // 它引用的兄弟模块也要复制过去（相对引用按副本所在目录解析）。
@@ -75,6 +79,7 @@ async function mutateAndProbe (src, patchFn, probe) {
       /from '\.\/([\w.-]+\.js)'/g,
       /require\('\.\/([\w.-]+)'\)/g,
     ]
+    const depTexts = []
     for (const rel of relRefs) {
       let mm
       while ((mm = rel.exec(mutated)) !== null) {
@@ -83,8 +88,66 @@ async function mutateAndProbe (src, patchFn, probe) {
         const real = fs.existsSync(dep) ? dep
           : (fs.existsSync(depJs) ? depJs : null)
         if (real) {
-          fs.copyFileSync(real, path.join(sandbox, path.basename(real)))
+          fs.copyFileSync(real, path.join(nest, path.basename(real)))
+          depTexts.push(fs.readFileSync(real, 'utf8'))
         }
+      }
+    }
+    // 源文件、同层依赖、以及被拖进来的 lib 文件自身都可能再引别的模块：
+    //   字符串形（../../../lib/engines/x）、path.join(REPO_ROOT, 'lib', 'engines', 'x.js') 形、
+    //   lib 文件内部的相对引用（require('../paths')）都要认。
+    //   用队列递归补齐，拷过的不重复拷，require 才解析得到。
+    const copied = new Set()
+    const queue = []
+    const copyInto = (real, destRel) => {
+      const key = destRel.replace(/\\/g, '/').toLowerCase()
+      if (copied.has(key)) return
+      copied.add(key)
+      const dest = path.join(sandbox, destRel)
+      fs.mkdirSync(path.dirname(dest), { recursive: true })
+      fs.copyFileSync(real, dest)
+      queue.push([fs.readFileSync(real, 'utf8'), destRel.replace(/\\/g, '/').split('/').slice(0, -1).join('/')])
+    }
+    const libString = /\.\.\/\.\.\/\.\.\/(lib\/[\w./-]+)/g
+    const libJoin = /'lib',\s*'engines',\s*'([\w.-]+\.js)'/g
+    for (const text of [mutated, ...depTexts]) {
+      let mm
+      libString.lastIndex = 0
+      while ((mm = libString.exec(text)) !== null) {
+        const rel = mm[1] + '.js'
+        const real = path.join(ROOT, rel)
+        if (fs.existsSync(real)) copyInto(real, rel)
+      }
+      libJoin.lastIndex = 0
+      while ((mm = libJoin.exec(text)) !== null) {
+        const real = path.join(ROOT, 'lib', 'engines', mm[1])
+        if (fs.existsSync(real)) copyInto(real, 'lib/engines/' + mm[1])
+      }
+    }
+    // lib 内部的两种引用都要认：require('../x') 与 require('./x')；
+    //   x 可能是文件（x.js）也可能是目录（x/index.js）。
+    const copyLibTarget = (rel) => {
+      const file = rel.endsWith('.js') ? rel : rel + '.js'
+      const real = path.join(ROOT, file)
+      if (fs.existsSync(real) && fs.statSync(real).isFile()) { copyInto(real, file); return }
+      const idx = path.join(ROOT, rel, 'index.js')
+      if (fs.existsSync(idx)) copyInto(idx, rel + '/index.js')
+    }
+    const libRel = /require\('\.\.\/((?:[\w.-]+\/)*[\w.-]+)'\)/g
+    const libSelf = /require\('\.\/((?:[\w.-]+\/)*[\w.-]+)'\)/g
+    while (queue.length) {
+      const [text, libDir] = queue.shift()
+      let mm
+      libRel.lastIndex = 0
+      while ((mm = libRel.exec(text)) !== null) {
+        // require('../x') 的 '..' 已被正则吃掉：相对 libDir 的上一层解析。
+        const rel = path.posix.normalize(path.posix.join(libDir || '.', '..', mm[1]))
+        if (rel.startsWith('lib/')) copyLibTarget(rel)
+      }
+      libSelf.lastIndex = 0
+      while ((mm = libSelf.exec(text)) !== null) {
+        const rel = path.posix.normalize(path.posix.join(libDir || '.', mm[1]))
+        if (rel.startsWith('lib/')) copyLibTarget(rel)
       }
     }
     let m

@@ -35,6 +35,10 @@ function makeRepoWithWorktree () {
   for (const f of ['wizardRoot.js', 'save.js']) {
     fs.copyFileSync(path.join(CORE, f), path.join(main, 'tools', 'engine-wizard', 'core', f))
   }
+  // save.js 引用了 lib/engines/contract，假主仓库也要有同一份，require 才解析得到。
+  fs.mkdirSync(path.join(main, 'lib', 'engines'), { recursive: true })
+  fs.copyFileSync(path.join(CORE, '..', '..', '..', 'lib', 'engines', 'contract.js'),
+    path.join(main, 'lib', 'engines', 'contract.js'))
   fs.mkdirSync(path.join(main, 'engines', 'shared'), { recursive: true })
   fs.writeFileSync(path.join(main, 'engines', 'shared', 'manifest.json'),
     JSON.stringify({ id: 'shared', label: '主仓库版' }, null, 2) + '\n')

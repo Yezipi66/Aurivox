@@ -48,6 +48,8 @@ let restoredState = null
 const StepModels = loadJsx('StepsExtra.jsx', {
   react: React,
   'web/src/lib/i18n': { useT: () => ({ t: (en, zh) => zh || en, lang: 'zh' }) },
+  './boxStyle.js': loadJsx('boxStyle.js', {}),
+  './FolderBrowser.jsx': { __esModule: true, default: () => null },
   './downloadState': { loadDownloadState: () => restoredState, saveDownloadState: () => {} },
   './downloadQueue': { DEFAULT_CONCURRENCY: 2 },
   './downloadRunner': {
@@ -306,7 +308,8 @@ test('点下载后同一行立刻变成正在下载，进度长在表格行内',
   Simulate.click(buttons('下载')[0])
   await settle()
   const after = container.querySelector('table tbody tr')
-  const statusCell = after.children[4]
+  // 进度格是第 4 列：来源列加进来后操作按钮排到最后，旧索引 4 拿到的是按钮格。
+  const statusCell = after.children[3]
   assert.strictEqual(statusCell.textContent.trim(), '0%', '还没收到字节时显示 0%')
   assert.match(statusCell.firstElementChild.style.color, /--text/,
     '未完成时百分比是白色')
