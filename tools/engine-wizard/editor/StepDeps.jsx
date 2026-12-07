@@ -210,6 +210,8 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
   // 额外安装的包：[{name, version}]。包名必填、版本选填；写错不拦，装不上由 uv 报。
   //   为空的行（还没填包名）不发给后端。
   const [extraPackages, setExtraPackages] = React.useState(saved?.extraPackages || [])
+  // torchcodec 渠道覆盖口：空=跟随 torch 所用渠道；'none'=不补装；其余=渠道键（ipex/cuda/rocm/cpu）。
+  const [torchcodecBackend, setTorchcodecBackend] = React.useState(saved?.torchcodecBackend || null)
   // 取消函数（run() 里挂上，finally 里摘掉）。用 ref 不用 state：
   //   它是「这一次执行」的动作，不是界面状态，进了 state 会触发多余渲染。
   const cancelRef = React.useRef(null)
@@ -225,9 +227,9 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
       //   改了文案之后页面上还是旧的错，看不出到底改没改。
       depsResult: result && result.ok ? result : null, depsPreview: preview, depsProgress: progress, skipped,
       upgradeTorch, torchSuggestion: suggestion, versionOverrides, pythonVersion,
-      extraPackages,
+      extraPackages, torchcodecBackend,
     })
-  }, [targetId, url, plan, showNormal, backend, unlocked, result, preview, progress, skipped, upgradeTorch, suggestion, versionOverrides, pythonVersion, extraPackages])
+  }, [targetId, url, plan, showNormal, backend, unlocked, result, preview, progress, skipped, upgradeTorch, suggestion, versionOverrides, pythonVersion, extraPackages, torchcodecBackend])
 
   const isSkipped = (spec) => skipped.includes(pkgName(spec))
   const toggleSkip = (spec) => {
@@ -359,6 +361,7 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
         versionOverrides,
         pythonVersion: pythonVersion || undefined,
         extraPackages: filledExtras(extraPackages),
+        torchcodecBackend: torchcodecBackend || undefined,
       }),
     }).then((r) => r.json())
       .then((j) => {
@@ -371,7 +374,7 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
       })
       .catch(() => { if (alive) setPreview(null) })
     return () => { alive = false }
-  }, [targetId, backend, skipped.join('\n'), upgradeTorch, JSON.stringify(versionOverrides), pythonVersion, JSON.stringify(filledExtras(extraPackages))])
+  }, [targetId, backend, skipped.join('\n'), upgradeTorch, JSON.stringify(versionOverrides), pythonVersion, JSON.stringify(filledExtras(extraPackages)), torchcodecBackend])
   const canSkip = !(preview && preview.choices && preview.choices.supported === false)
 
   // 下拉里能选的版本 = 预览给的池子 + 失败时解析出的「这个依赖支持哪几档」。
@@ -414,6 +417,7 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
           versionOverrides,
           pythonVersion: pythonVersion || undefined,
           extraPackages: filledExtras(extraPackages),
+          torchcodecBackend: torchcodecBackend || undefined,
         }),
       })
       if (!resp.ok) { setResult({ ok: false, error: 'HTTP ' + resp.status }); return }
@@ -705,6 +709,29 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
                         + '不保证每个依赖在每一档都有 wheel。')
                       : t('The engine does not declare a Python version; the platform base version is used.',
                         '引擎没有声明 Python 版本，按平台基座版本。')}
+                  </p>
+                </div>
+              )}
+
+              {/* torchcodec 渠道覆盖口：torchaudio 2.9 起需要补装 torchcodec，默认跟随 torch 的渠道。 */}
+              {preview && preview.ok && (
+                <div className="field" style={{ margin: 0 }}>
+                  <label className="field-label" id="wz-torchcodec-label">
+                    {t('TorchCodec channel', 'TorchCodec 渠道')}
+                  </label>
+                  <Select id="wz-torchcodec" className="control" aria-labelledby="wz-torchcodec-label"
+                    value={torchcodecBackend || ''}
+                    onChange={(e) => setTorchcodecBackend(e.target.value || null)}>
+                    <option value="">{t('Same channel as torch (default)', '跟随 torch（默认）')}</option>
+                    <option value="ipex">Intel XPU（IPEX）</option>
+                    <option value="cuda">CUDA</option>
+                    <option value="rocm">ROCm</option>
+                    <option value="cpu">CPU / PyPI</option>
+                    <option value="none">{t('Do not install torchcodec', '不补装 torchcodec')}</option>
+                  </Select>
+                  <p className="field-hint" style={{ marginTop: 'var(--sp-6)' }}>
+                    {t('torchaudio 2.9 and later decode audio through TorchCodec. The platform probes the channel before installing and verifies the import afterwards.',
+                      'torchaudio 2.9 起音频解码由 torchcodec 负责。安装前按此渠道探测，装后在引擎环境里验证 import。')}
                   </p>
                 </div>
               )}

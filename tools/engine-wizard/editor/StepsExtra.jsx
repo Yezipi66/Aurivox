@@ -56,6 +56,10 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
         setEngineEntries(Array.isArray(j.entries) ? j.entries : [])
         setRuntimeHints(Array.isArray(j.runtime_hints) ? j.runtime_hints : [])
         setRuntimeRepos(Array.isArray(j.repos) ? j.repos : [])
+        if (j.post_actions) {
+          setPostDeclared(j.post_actions.declared || null)
+          setPostSuggest(j.post_actions.suggestions || { extract: [], mkdir: [] })
+        }
       }
       // 存放位置：后端按「名片 > 快照 > 默认」解析后回一个值，界面不自己算。
       const dr = await fetch(`/wizard/download-dir?id=${encodeURIComponent(id)}`)
@@ -85,6 +89,44 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
       const j = await resp.json().catch(() => null)
       if (j && j.ok) { setDirValue(j.dir); setPickerOpen(false); load() } else { setErr(j && j.error) }
     } catch (e) { setErr(e.message) } finally { setDirBusy(false) }
+  }
+
+  // 把编辑中的草稿写回名片。后端过名片解析器：路径相对性、压缩格式都在那一层把关。
+  const savePostActions = async (post) => {
+    if (!id || postBusy) return
+    setPostBusy(true)
+    try {
+      const resp = await fetch('/wizard/declared-post', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, post }),
+      })
+      const j = await resp.json().catch(() => null)
+      if (j && j.ok) {
+        setPostDeclared(j.declared || null); setPostSuggest(j.suggestions || { extract: [], mkdir: [] })
+        setPostEditing(false); setPostDraft(null)
+        setPostNote(t('Saved to the manifest; downloads run these steps after each file lands.',
+          '已写进名片；文件下载落位后按声明执行。'))
+        if (onChange) onChange()
+      } else {
+        setPostNote(t('Save failed; the manifest is unchanged.',
+          (j && (j.errorZh || j.error)) || '保存失败，名片没有被改。'))
+      }
+    } catch (e) {
+      setPostNote(t('Could not reach the wizard backend; the manifest is unchanged.',
+        '连不上向导后端，名片没有被改。'))
+    } finally { setPostBusy(false) }
+  }
+
+  // 进入编辑：有声明用声明铺底，没有声明但有建议就按建议预填，都按手填对待。
+  const startPostEdit = () => {
+    const base = postDeclared
+      || ((postSuggest.extract.length || postSuggest.mkdir.length) ? postSuggest : { extract: [], mkdir: [] })
+    setPostDraft({
+      extract: (base.extract || []).map((x) => ({ archive: x.archive || '', to: x.to || '' })),
+      mkdir: (base.mkdir || []).slice(),
+    })
+    setPostNote(null)
+    setPostEditing(true)
   }
 
   // 从头重装：清记录 + 删权重目录。端点回报删了没有与路径，界面据此说结果。
@@ -262,6 +304,15 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
   const [entryOut, setEntryOut] = React.useState([])
   // 命令默认一行（超长省略），点「展开」才看全。命令里有解释器绝对路径，很长。
   const [expandedCmds, setExpandedCmds] = React.useState(() => new Set())
+  // 下载后处理：名片声明（extract / mkdir）+ 上游脚本扫出的建议。建议只是预填，
+  //   手填权威：保存时手上的草稿才是要写进名片的。
+  const [postOpen, setPostOpen] = React.useState(false)
+  const [postDeclared, setPostDeclared] = React.useState(null)
+  const [postSuggest, setPostSuggest] = React.useState({ extract: [], mkdir: [] })
+  const [postEditing, setPostEditing] = React.useState(false)
+  const [postDraft, setPostDraft] = React.useState(null)
+  const [postBusy, setPostBusy] = React.useState(false)
+  const [postNote, setPostNote] = React.useState(null)
   const toggleCmdExpand = (k) => setExpandedCmds((s) => {
     const n = new Set(s)
     if (n.has(k)) n.delete(k); else n.add(k)
@@ -290,6 +341,10 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
         setEngineEntries(Array.isArray(j.entries) ? j.entries : [])
         setRuntimeHints(Array.isArray(j.runtime_hints) ? j.runtime_hints : [])
         setRuntimeRepos(Array.isArray(j.repos) ? j.repos : [])
+        if (j.post_actions) {
+          setPostDeclared(j.post_actions.declared || null)
+          setPostSuggest(j.post_actions.suggestions || { extract: [], mkdir: [] })
+        }
       })
       .catch(() => {
         if (live) { setEngineEntries([]); setRuntimeHints([]); setRuntimeRepos([]) }
@@ -1132,6 +1187,141 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                             </div>
                           )
                         })}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {/* 下载后处理：解压与建目录按名片声明执行，建议只是预填。 */}
+                {id && (
+                  <div style={{ marginTop: 'var(--sp-8)', ...(builtinEntries.length || scannedEntries.length
+                    ? { borderTop: '1px solid var(--border)', paddingTop: 'var(--sp-8)' } : null) }}>
+                    <div className="field-label" role="button" tabIndex={0}
+                      onClick={() => setPostOpen(!postOpen)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPostOpen(!postOpen) } }}
+                      aria-expanded={postOpen}
+                      style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span>{t('Post-download steps: extract and directories declared in the manifest.',
+                        '下载后处理：名片声明的解压与建目录。')}</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="badge badge-neutral">
+                          {((postDeclared && ((postDeclared.extract || []).length + (postDeclared.mkdir || []).length)) || 0)} {t('items', '项')}
+                        </span>
+                        <span className="field-hint" style={{ marginTop: 0 }}>{postOpen ? '▾' : '▸'}</span>
+                      </span>
+                    </div>
+                    {postOpen && (
+                      <div style={{ ...BOX, width: '100%', boxSizing: 'border-box', marginTop: 6 }}>
+                        {!postEditing && (
+                          <>
+                            {(postDeclared && ((postDeclared.extract || []).length || (postDeclared.mkdir || []).length)) ? (
+                              <>
+                                {(postDeclared.extract || []).map((x, i) => (
+                                  <div key={'x' + i} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap',
+                                    padding: 'var(--sp-8) 0', borderTop: i ? '1px solid var(--border)' : 'none' }}>
+                                    <span className="badge badge-neutral">extract</span>
+                                    <code>{x.archive}</code>
+                                    <span className="field-hint" style={{ margin: 0 }}>{'-> ' + x.to}</span>
+                                  </div>
+                                ))}
+                                {(postDeclared.mkdir || []).map((d, i) => (
+                                  <div key={'m' + i} style={{ display: 'flex', gap: 8, alignItems: 'center',
+                                    padding: 'var(--sp-8) 0',
+                                    borderTop: (postDeclared.extract || []).length + i ? '1px solid var(--border)' : 'none' }}>
+                                    <span className="badge badge-neutral">mkdir</span>
+                                    <code>{d}</code>
+                                  </div>
+                                ))}
+                              </>
+                            ) : (
+                              <div className="field-hint">{t('No post-download steps declared.', '名片没有声明下载后处理。')}</div>
+                            )}
+                            {(postSuggest.extract.length > 0 || postSuggest.mkdir.length > 0) && (
+                              <div className="field-hint" style={{ marginTop: 6 }}>
+                                {t('Suggestions from upstream install scripts: ', '上游安装脚本扫出的建议：')}
+                                {postSuggest.extract.map((x) => `${x.archive}->${x.to}`)
+                                  .concat(postSuggest.mkdir.map((d) => `mkdir ${d}`)).join('；')}
+                              </div>
+                            )}
+                            <div style={{ marginTop: 8 }}>
+                              <button className="btn btn-sm btn-primary" type="button" disabled={postBusy || !id}
+                                onClick={startPostEdit}>
+                                {t('Edit steps', '编辑声明')}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                        {postEditing && postDraft && (
+                          <>
+                            {postDraft.extract.map((x, i) => (
+                              <div key={'ex' + i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                                <span className="badge badge-neutral">extract</span>
+                                <input className="control" style={{ flex: 1, minWidth: 140 }} value={x.archive}
+                                  placeholder="G2PWModel.zip"
+                                  onChange={(e) => setPostDraft((d) => {
+                                    const n = { ...d, extract: d.extract.slice() }
+                                    n.extract[i] = { ...n.extract[i], archive: e.target.value }
+                                    return n
+                                  })} />
+                                <span className="field-hint" style={{ margin: 0 }}>{'->'}</span>
+                                <input className="control" style={{ flex: 1, minWidth: 140 }} value={x.to}
+                                  placeholder="GPT_SoVITS/text"
+                                  onChange={(e) => setPostDraft((d) => {
+                                    const n = { ...d, extract: d.extract.slice() }
+                                    n.extract[i] = { ...n.extract[i], to: e.target.value }
+                                    return n
+                                  })} />
+                                <button className="btn btn-sm" type="button"
+                                  onClick={() => setPostDraft((d) => ({ ...d, extract: d.extract.filter((_, k) => k !== i) }))}>
+                                  {t('Remove', '移除')}
+                                </button>
+                              </div>
+                            ))}
+                            {postDraft.mkdir.map((d, i) => (
+                              <div key={'md' + i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                                <span className="badge badge-neutral">mkdir</span>
+                                <input className="control" style={{ flex: 1, minWidth: 200 }} value={d}
+                                  placeholder="GPT_SoVITS/pretrained_models/fast_langdetect"
+                                  onChange={(e) => setPostDraft((p) => {
+                                    const n = { ...p, mkdir: p.mkdir.slice() }
+                                    n.mkdir[i] = e.target.value
+                                    return n
+                                  })} />
+                                <button className="btn btn-sm" type="button"
+                                  onClick={() => setPostDraft((p) => ({ ...p, mkdir: p.mkdir.filter((_, k) => k !== i) }))}>
+                                  {t('Remove', '移除')}
+                                </button>
+                              </div>
+                            ))}
+                            <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                              <button className="btn btn-sm" type="button"
+                                onClick={() => setPostDraft((d) => ({ ...d, extract: [...d.extract, { archive: '', to: '' }] }))}>
+                                {t('Add extract step', '加一条解压')}
+                              </button>
+                              <button className="btn btn-sm" type="button"
+                                onClick={() => setPostDraft((d) => ({ ...d, mkdir: [...d.mkdir, ''] }))}>
+                                {t('Add directory', '加一个目录')}
+                              </button>
+                              <button className="btn btn-sm btn-primary" type="button" disabled={postBusy}
+                                onClick={() => savePostActions({
+                                  extract: postDraft.extract
+                                    .map((x) => ({ archive: x.archive.trim(), to: x.to.trim() }))
+                                    .filter((x) => x.archive && x.to),
+                                  mkdir: postDraft.mkdir.map((x) => x.trim()).filter(Boolean),
+                                })}>
+                                {postBusy ? t('Saving', '保存中') : t('Save to manifest', '保存进名片')}
+                              </button>
+                              <button className="btn btn-sm" type="button" disabled={postBusy}
+                                onClick={() => { setPostEditing(false); setPostDraft(null) }}>
+                                {t('Cancel', '取消')}
+                              </button>
+                            </div>
+                            <div className="field-hint" style={{ marginTop: 6 }}>
+                              {t('Paths are relative to the engine directory; declared archives are extracted after download, nothing is auto-fixed.',
+                                '路径相对引擎目录；声明的压缩包在下载落位后按声明解压，不做自动修复。')}
+                            </div>
+                          </>
+                        )}
+                        {postNote && <div className="field-hint" style={{ marginTop: 6 }}>{postNote}</div>}
                       </div>
                     )}
                   </div>
