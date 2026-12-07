@@ -1047,6 +1047,9 @@ function handleEnv (req, res) {
       // 使用者额外填写的包：[{name, version?}]。包名写错不拦，uv 装不上时原样报。
       //   规整与拼命令在 extraPackages.js，这里只搬运。
       extraPackages: Array.isArray(body.extraPackages) ? body.extraPackages : [],
+      // torchcodec 渠道覆盖口：null=跟随 torch 所用渠道；'none'=不补装；其余=显式渠道键。
+      torchcodecBackend: (typeof body.torchcodecBackend === 'string' && body.torchcodecBackend.trim())
+        ? body.torchcodecBackend.trim() : null,
       // root 与其他端点同一口径：给了就用，没给走 projectRoot()。
       //   测试与夹具需要它（测试不许写真仓库的 engines/）。
       root: body.root,
@@ -1884,6 +1887,8 @@ function handleDownloadEntries (req, res) {
   json(res, 200, {
     ok: true,
     entries: buildEngineDownloadEntries(root, id),
+    // 名片下载后处理：当前声明 + 上游脚本扫出来的建议（预填用；名片声明是唯一事实源）。
+    post_actions: buildPostActionsPayload(root, id),
     // 引擎运行时自行拉取的仓库。它们不是「入口」（没有现成命令可跑），但和上游命令里的
     // 仓库是同一件事：可以列文件、可以按文件下到权重目录，因此交给第 3 步的仓库清单。
     repos,
@@ -1894,6 +1899,89 @@ function handleDownloadEntries (req, res) {
         && !RUNTIME_AUX_FILE_RE.test(String(h.file))
         && !RUNTIME_REPO_NOT_A_REPO_RE.test(String(h.repo || '').split('/').pop()))
       : [],
+  })
+  return true
+}
+
+// 第 3 步「下载后处理」编辑区的数据源：当前名片声明 + 从上游安装脚本扫出来的建议。
+//   建议只是预填，名片里的声明是唯一事实源；两个端点共用同一份构造。
+// 名片的 models 段有两种落位：顶层 models（现行名片）与 registration.models
+//   （早期注册式包装，盘上的 GSV 名片就是这一种）。读写都认两种，声明跟着
+//   已有的 models 段走：有顶层 models 写顶层，否则写 registration.models。
+function manifestModelsOf (man) {
+  if (!man || typeof man !== 'object') return null
+  if (man.models && typeof man.models === 'object') return man.models
+  if (man.registration && typeof man.registration === 'object' &&
+      man.registration.models && typeof man.registration.models === 'object') {
+    return man.registration.models
+  }
+  return null
+}
+
+function buildPostActionsPayload (root, id) {
+  const dir = path.join(root, 'engines', id)
+  if (!fs.existsSync(dir)) return { declared: null, suggestions: { extract: [], mkdir: [] } }
+  let man = null
+  try { man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) } catch { /* 无名片 */ }
+  const models = manifestModelsOf(man)
+  const raw = (models && models.post_download) || null
+  const { scanDeclaredPostActions } = require('./postScan')
+  return { declared: raw, suggestions: scanDeclaredPostActions(dir) }
+}
+
+// GET /wizard/declared-post?id=          读当前声明与建议
+// POST /wizard/declared-post {id, post}  写回名片 models.post_download；post 为 null 清空声明
+//   写盘前先过名片解析器：路径相对性、压缩格式、占位符都在那一层把关，
+//   写出去的名片永远是自己能解析的。
+function handleDeclaredPost (req, res) {
+  if (!req.url || !req.url.startsWith('/wizard/declared-post')) return false
+  const url = new URL(req.url, 'http://x')
+  if (req.method === 'GET') {
+    const id = url.searchParams.get('id')
+    if (!id) { json(res, 400, { ok: false, error: '?id= is required' }); return true }
+    const root = url.searchParams.get('root') || projectRoot() || ''
+    json(res, 200, { ok: true, ...buildPostActionsPayload(root, id) })
+    return true
+  }
+  if (req.method !== 'POST') return false
+  readBody(req, (err, body) => {
+    if (err) { json(res, 400, { ok: false, code: 'BAD_JSON', error: err.message }); return }
+    const { id, post, root: rootOverride } = body || {}
+    if (!id) { json(res, 400, { ok: false, error: 'id is required' }); return }
+    const root = rootOverride || projectRoot() || ''
+    const manPath = path.join(root, 'engines', id, 'manifest.json')
+    let man
+    try { man = JSON.parse(fs.readFileSync(manPath, 'utf8')) } catch (e) {
+      json(res, 400, { ok: false, code: 'MANIFEST_READ_FAILED', error: e.message })
+      return
+    }
+    try {
+      if (post === null || (post && typeof post === 'object' && !Array.isArray(post)
+        && Object.keys(post).length === 0)) {
+        const models = manifestModelsOf(man)
+        if (models) delete models.post_download
+      } else {
+        const { parseModelsPostDownload } = require(
+          path.join(__dirname, '..', '..', '..', 'lib', 'engines', 'profile', 'models.js'))
+        const models = manifestModelsOf(man)
+        if (models) {
+          models.post_download = parseModelsPostDownload({ id }, post)
+        } else {
+          man.models = { post_download: parseModelsPostDownload({ id }, post) }
+        }
+      }
+    } catch (e) {
+      json(res, 400, { ok: false, code: e.code || 'DECLARED_POST_INVALID',
+        error: e.message, errorZh: e.errorZh || e.message })
+      return
+    }
+    try {
+      fs.writeFileSync(manPath, JSON.stringify(man, null, 2) + '\n')
+    } catch (e) {
+      json(res, 500, { ok: false, code: 'MANIFEST_WRITE_FAILED', error: e.message })
+      return
+    }
+    json(res, 200, { ok: true, ...buildPostActionsPayload(root, id) })
   })
   return true
 }
@@ -3836,6 +3924,7 @@ module.exports = {
   handleClone, handleEnv, handleDownload, handleDownloadProgress, handleDownloadAttach, handleDownloadFiles, handleModels,
   handleDownloadManifest, handleDownloadFile, handleDownloadUrl, handleDownloadCancel, handleRunScript, handleHfToken, handleModelscopeToken,
   handleDownloadEntries, handleDownloadDir, handleFsBrowse, handlePickDir, handleEngineDownload,
+  handleDeclaredPost,
   scanDocDownloadCommands,
   handleVerifyChecks, handleVerifyAudioStream, handleVerifyMeasure, handleVerifyMeasureProgress, handleVerifyMeasureCancel, handleVerifyRef, handleVerifyRefs, handleVerifyRefFile, handleRefUpload, handleVerify, handleVerifyAudio, handleProfile, handleParams, handleCliArgs,
   handleDiscover,

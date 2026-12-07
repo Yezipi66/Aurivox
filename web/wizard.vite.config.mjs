@@ -81,6 +81,8 @@ function validatePlugin () {
     wb.handleRunScript,
     // 第一档入口：/wizard/download-entries 同样以 /wizard/download 开头，
     // 必须排在 handleDownload 之前；/wizard/engine-download 不与那一族互为前缀。
+    // declared-post 的前缀独立，位置不影响路由；放在第一档入口旁边便于按步定位。
+    wb.handleDeclaredPost,
     wb.handleDownloadEntries, wb.handleDownloadDir, wb.handleFsBrowse, wb.handlePickDir, wb.handleEngineDownload,
     // download/url 必须排在 handleDownload（/wizard/download 前缀）之前。
     wb.handleDownloadUrl,
