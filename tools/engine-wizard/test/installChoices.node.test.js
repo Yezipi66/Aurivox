@@ -58,8 +58,10 @@ test('所选后端等于本机推荐（Intel 选 XPU）⇒ 照样改写，第三
     recommendedBackend: 'ipex', platform: 'win32', execute: true })
   assert.strictEqual(p.choices.applied, true)
   const argv = envArgv(p)
-  assert.strictEqual(argv.length, 2, `应当是主装 + 追加两步：${argv.join(' | ')}`)
+  assert.strictEqual(argv.length, 3, `应当是主装 + torch 追加 + torchcodec 补装三步：${argv.join(' | ')}`)
   assert.match(argv[1], /--index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/)
+  // torchcodec 与 torch 同渠道补装：torchaudio 2.9 起音频解码走 torchcodec。
+  assert.match(argv[2], /install torchcodec --index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/)
   assert.strictEqual(fs.readFileSync(path.join(dir, EXCLUDES_FILE), 'utf8'),
     'torch\ntorchaudio\n')
 })
@@ -152,7 +154,7 @@ test('requirements 只声明 torchaudio（没有 torch 那一行）换后端 ⇒
   const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'ipex',
     recommendedBackend: 'cuda', execute: true })
   const argv = envArgv(p)
-  assert.strictEqual(argv.length, 2, `应当是主装 + 追加两步：${argv.join(' | ')}`)
+  assert.strictEqual(argv.length, 3, `应当是主装 + torch 追加 + torchcodec 补装三步：${argv.join(' | ')}`)
   // 主安装命令要把 torch 和 torchaudio 都排除，即便 torch 没有出现在 requirements.txt 里。
   assert.strictEqual(fs.readFileSync(path.join(dir, EXCLUDES_FILE), 'utf8'),
     'torchaudio\ntorch\n')
@@ -161,6 +163,8 @@ test('requirements 只声明 torchaudio（没有 torch 那一行）换后端 ⇒
   assert.match(argv[1], /--reinstall-package torch\b/, argv[1])
   assert.match(argv[1], /\btorchaudio\b.*\btorch\b|\btorch\b.*\btorchaudio\b/, argv[1])
   assert.match(argv[1], /--index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/, argv[1])
+  // torchcodec 补装步跟在 torch 后面，同渠道。
+  assert.match(argv[2], /install torchcodec --index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/, argv[2])
 })
 
 // 对照：用户显式要跳过 torch 时，尊重用户的选择，不强行把它塞回来重装。

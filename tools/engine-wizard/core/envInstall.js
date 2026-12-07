@@ -6,6 +6,7 @@
 
 const fs = require('node:fs')
 const { applyInstallChoices, declaredDeps } = require('./installChoices')
+const { judgeTorchcodecNeed, probeTorchcodecChannels, probeFailureResult, buildTorchcodecInstallArgv } = require('./torchcodecSupport')
 const path = require('node:path')
 const { spawnSync, spawn } = require('node:child_process')
 const { projectRoot, engineDir } = require('./clone.js')
@@ -228,6 +229,49 @@ function buildSteps ({ argv, cwdRel, alt, venv, sync, targetPython, altPython, s
   return steps
 }
 
+// torchcodec 是否要补装：清单钉住版本按版本判（2.9 起）；没钉住但这次确实要装
+//   torchaudio（清单声明或重路由）时版本在计划期解析不出来，一律按需要补装处理，
+//   由执行期的渠道探测与装后 import 验证兜底。显式选 none 时不补装。
+function torchcodecStepNeed (specs, specNames, alt, override) {
+  if (override === 'none') return false
+  const j = judgeTorchcodecNeed(specs)
+  if (j.need !== null) return j.need
+  const names = Array.isArray(specNames) ? specNames : []
+  const altNeeds = (alt && Array.isArray(alt.needs)) ? alt.needs : []
+  return names.includes('torchaudio') || altNeeds.includes('torchaudio')
+}
+
+// torchcodec 补装步的索引参数：显式覆盖的渠道优先，没有覆盖就照抄 torch 重路由步
+//   实际用的索引（alt.then 里的 --index-url），两边永远同渠道。无索引的渠道（cpu）走 PyPI。
+function torchcodecChannelArgs (alt, override) {
+  if (override && override !== 'auto') {
+    const { torchIndexArgs } = require('./installChoices')
+    const resolved = torchIndexArgs(override)
+    return resolved.error ? [] : resolved.args
+  }
+  const then = (alt && Array.isArray(alt.then)) ? alt.then : []
+  for (let i = 0; i < then.length - 1; i++) {
+    if (then[i] === '--index-url' || then[i] === '--extra-index-url') {
+      return [then[i], then[i + 1]]
+    }
+  }
+  return []
+}
+
+// torchcodec 补装步：排在 torch 相关步骤之后。渠道探测与装后 import 验证都在执行期做。
+function torchcodecStep (cwdRel, sync, alt, override) {
+  return {
+    kind: 'env',
+    argv: buildTorchcodecInstallArgv(torchcodecChannelArgs(alt, override)),
+    cwd: cwdRel,
+    needs_network: true,
+    env: sync || undefined,
+    torchcodec: { override: override || null, fallbackPypi: true },
+    why: 'torchaudio 2.9 and later decode audio through TorchCodec; the platform installs it from the same channel as torch.',
+    whyZh: 'torchaudio 2.9 起音频解码由 torchcodec 负责，与 torch 同渠道补装。',
+  }
+}
+
 /**
  * 下拉里能选的 Python 版本。
  *   失败时解析出的「这个依赖支持哪几档」要并进来：否则文案让人选 3.9、下拉里却没有 3.9，
@@ -414,6 +458,26 @@ function buildEnvPlan (input = {}) {
     const guessSync = Array.isArray(guess.argv) && guess.argv[1] === 'sync'
     const guessTarget = guessSync ? null : engineVenvPythonAbs(root, id)
     const guessAltTarget = engineVenvPythonAbs(root, id)
+    const guessSteps = buildSteps({
+      argv: withTargetPython(guess.argv, guessTarget),
+      cwdRel: path.join('engines', id, guess.cwd || '.'),
+      alt: guess.alternative,
+      venv,
+      sync: guessSync ? syncEnvFor(engineVenvDirAbs(root, id)) : null,
+      targetPython: guessTarget,
+      altPython: guessAltTarget,
+      specs,
+      // 完成判定用的干净包名列表（取包名、不比版本；锁文件路线读同目录 pyproject）。
+      //   与 specs 分开：specs 可能带版本串且界面在用，这份只供判据，不进界面。
+      specNames: declaredDeps(dir, guess),
+      extras,
+    })
+    // torchcodec 补装步排在最后：主清单与 torch 都装完再补。
+    if (torchcodecStepNeed(specs, declaredDeps(dir, guess), guess.alternative, input.torchcodecBackend)) {
+      guessSteps.push(torchcodecStep(path.join('engines', id, guess.cwd || '.'),
+        guessSync ? syncEnvFor(engineVenvDirAbs(root, id)) : null,
+        guess.alternative, input.torchcodecBackend))
+    }
     return {
       ok: true, id, from: 'probe', from_file: guess.from,
       guessed: true,
@@ -438,20 +502,7 @@ function buildEnvPlan (input = {}) {
           + `  ${guess.whyZh}\n`
           + '如该引擎需要特定安装方式，请在 Manifest 中声明 '
           + 'install.env_command，平台将优先采用该声明。'),
-      steps: buildSteps({
-        argv: withTargetPython(guess.argv, guessTarget),
-        cwdRel: path.join('engines', id, guess.cwd || '.'),
-        alt: guess.alternative,
-        venv,
-        sync: guessSync ? syncEnvFor(engineVenvDirAbs(root, id)) : null,
-        targetPython: guessTarget,
-        altPython: guessAltTarget,
-        specs,
-        // 完成判定用的干净包名列表（取包名、不比版本；锁文件路线读同目录 pyproject）。
-        //   与 specs 分开：specs 可能带版本串且界面在用，这份只供判据，不进界面。
-        specNames: declaredDeps(dir, guess),
-        extras,
-      }),
+      steps: guessSteps,
     }
   }
 
@@ -550,6 +601,9 @@ function verifyEngineEnvImports (root, id, steps, alt, opts = {}) {
   const declared = Array.isArray(opts.specs) ? opts.specs : []
   const family = declared.map(specName).filter((n) => TORCH_FAMILY.includes(n))
   for (const n of family) mods.add(n)
+  // torchcodec 补装步也计入自检：装了就要能在该引擎自己的环境里 import。排在最后，
+  //   与步骤顺序一致（补装步本来就在 torch 系之后）。
+  if (steps.some((s) => s && s.torchcodec)) mods.add('torchcodec')
   // 被显式跳过的包不验：那不是「没装成」，是这次不装。
   const list = [...mods].filter((n) => !skipped.has(n))
   if (list.length === 0) {
@@ -891,8 +945,14 @@ async function runEnv (input = {}) {
 
   const persist = () => {
     if (resetProgress) return
-    writeEnvProgress(root, String(input.id || ''), 'env',
-      stepsRun.filter((s) => s.ok === true).map((s) => s.argvKey))
+    const keys = stepsRun.filter((s) => s.ok === true).map((s) => s.argvKey)
+    // torchcodec 的实际渠道与版本记一条：安装命令只写了渠道，版本是探测解析出来的。
+    const codec = stepsRun.filter((s) => s.ok === true && s.torchcodecChannel).pop()
+    if (codec) {
+      keys.push(`torchcodec: ${codec.torchcodecChannel}`
+        + (codec.torchcodecVersion ? ` ${codec.torchcodecVersion}` : ''))
+    }
+    writeEnvProgress(root, String(input.id || ''), 'env', keys)
   }
   const markBroken = (why) => {
     const id = String(input.id || '')
@@ -923,6 +983,40 @@ async function runEnv (input = {}) {
           noteZh: '安装未开始。',
         }
       }
+    }
+
+    // torchcodec 补装步：执行期先探测渠道（torch 索引优先、PyPI 兜底），按胜出渠道装。
+    //   全部渠道都解析不出时如实报错并列出已探测渠道；探测失败则整步不装。
+    if (step.torchcodec) {
+      const uv0 = argv[0]
+      const channelArgs = argv.slice(4)
+      // 探测谁的执行权在调用方：显式注入 probeTorchcodec 就用注入的；
+      //   注入了 runStep（调用方接管执行，测试场景）时跳过真探测、沿用计划渠道；
+      //   都没注入才真探测（torch 索引优先、PyPI 兜底）。
+      const candidates = []
+      if (channelArgs.length) {
+        candidates.push({ channel: step.torchcodec.override || 'torch-index', args: channelArgs })
+      }
+      candidates.push({ channel: 'pypi' })
+      const probeRes = typeof input.probeTorchcodec === 'function'
+        ? input.probeTorchcodec({ candidates })
+        : (input.runStep && input.runStep !== runOne
+          ? { ok: true, channel: step.torchcodec.override || 'torch-index', version: null }
+          : probeTorchcodecChannels({ candidates, uvPrefix: [uv0] }))
+      if (!probeRes.ok) {
+        const fail = probeFailureResult(probeRes.probed)
+        return {
+          ...plan, ok: false, code: fail.code, stepsRun, failedAt: i + 1,
+          failedArgv: step.argv, error: fail.error, errorZh: fail.errorZh,
+          probed: probeRes.probed,
+          note: 'The torchcodec install did not run; the rest of the environment is intact.',
+          noteZh: 'torchcodec 没有开始安装；环境其余部分不受影响。',
+        }
+      }
+      argv.splice(0, argv.length, uv0, 'pip', 'install', 'torchcodec',
+        ...(probeRes.channel === 'pypi' ? [] : channelArgs))
+      step.torchcodecChannel = probeRes.channel
+      step.torchcodecVersion = probeRes.version
     }
 
     let argvKey = argv.join(' ')
@@ -1059,6 +1153,10 @@ async function runEnv (input = {}) {
       code: r.code,
       output: r.ok ? r.stdout.slice(-2000) : (r.stderr || r.stdout || '(no output)'),
       doneAt: r.ok ? new Date().toISOString() : null,
+      ...(step.torchcodec
+        ? { torchcodecChannel: step.torchcodecChannel || null,
+            torchcodecVersion: step.torchcodecVersion || null }
+        : {}),
     })
     persist()
 

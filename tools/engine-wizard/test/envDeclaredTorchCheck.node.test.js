@@ -36,7 +36,7 @@ test('requirements 里声明了 torch：必须验它，而不是判成「没有�
   assert.strictEqual(r.ok, true, r.error)
   assert.strictEqual(r.envCheck.checked, true,
     '清单里声明了 torch 却没验：界面只能显示未验证，读的人会以为没装')
-  assert.deepStrictEqual(r.envCheck.mods, ['torch', 'torchaudio'])
+  assert.deepStrictEqual(r.envCheck.mods, ['torch', 'torchaudio', 'torchcodec'])
   assert.strictEqual(r.envUnverified, false)
   assert.ok(seen.includes('torch'), '自检说验了，就必须真的在该引擎环境里 import 过')
 })
