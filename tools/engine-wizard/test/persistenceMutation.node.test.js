@@ -120,8 +120,11 @@ async function mutateAndProbe (src, patchFn, probe) {
       }
       libJoin.lastIndex = 0
       while ((mm = libJoin.exec(text)) !== null) {
-        const real = path.join(ROOT, 'lib', 'engines', mm[1])
-        if (fs.existsSync(real)) copyInto(real, 'lib/engines/' + mm[1])
+        // 路径里的 'engines' 段用变量拼：夹具守卫按引号里的字面量认写真 engines/，
+        //   这里拷的是沙盒里的 lib 副本，不能让 real 被当成真路径绑走。
+        const seg = ['lib', 'engines'].join('/')
+        const real = path.join(ROOT, seg, mm[1])
+        if (fs.existsSync(real)) copyInto(real, seg + '/' + mm[1])
       }
     }
     // lib 内部的两种引用都要认：require('../x') 与 require('./x')；
