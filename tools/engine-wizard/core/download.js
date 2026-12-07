@@ -15,6 +15,8 @@ const { progressFile, readProgress: readProgressOf, writeProgress: writeProgress
   resetProgress: resetProgressOf } = require('./installState')
 // 落盘路径由 checkpointsPath 统一算，不在各调用点拼。
 const { weightsLocationFor } = require('./checkpointsPath')
+// renameIntoPlace 之后按名片声明执行的后处理（extract / mkdir）。
+const { applyPostAfterRename } = require('./downloadPost')
 // 授权错误时的许可门槛说明，与第 4 步同一段文案。
 const { LICENSE_GATE_NOTE } = require('./models')
 
@@ -771,6 +773,14 @@ function downloadFileFromUrl (url, file, repo, root, id, onLine, onProgress, res
               resolve({ ok: false, code: 'RENAME_FAILED', status: null, state: 'failed', criterion, error: renameErr.message })
               return
             }
+            // 声明过的后处理（extract / mkdir）在文件落位后执行：失败要把目标路径与
+            //   原因报出来，这个文件不能算下载成功。
+            const post = await applyPostAfterRename(root, id, file.name)
+            if (!post.ok) {
+              resolve({ ok: false, code: post.code, status, state: 'failed', criterion,
+                error: post.error, errorZh: post.errorZh })
+              return
+            }
             const sizeDrifted = expectedBytes > 0 && downloaded !== expectedBytes
             resolve({
               ok: true, code: 'OK', status: 0, size: downloaded, sha256: actualSha256,
@@ -808,6 +818,14 @@ function downloadFileFromUrl (url, file, repo, root, id, onLine, onProgress, res
           const renameErr = renameIntoPlace()
           if (renameErr) {
             resolve({ ok: false, code: 'RENAME_FAILED', status: null, state: 'failed', criterion, error: renameErr.message })
+            return
+          }
+          // 声明过的后处理（extract / mkdir）在文件落位后执行：失败要把目标路径与
+          //   原因报出来，这个文件不能算下载成功。
+          const post = await applyPostAfterRename(root, id, file.name)
+          if (!post.ok) {
+            resolve({ ok: false, code: post.code, status, state: 'failed', criterion,
+              error: post.error, errorZh: post.errorZh })
             return
           }
           if (expectedBytes === 0) {
