@@ -146,7 +146,15 @@ function stamp (d = new Date()) {
 }
 
 function backupPathFor (file) {
-  return path.join(path.dirname(file), `manifest.${stamp()}.bak`)
+  // 同一毫秒里连存两次会撞出同一个备份名：已存在就顺延一毫秒，保证每次覆盖各留一份。
+  const dir = path.dirname(file)
+  const d = new Date()
+  let p = path.join(dir, `manifest.${stamp(d)}.bak`)
+  while (fs.existsSync(p)) {
+    d.setMilliseconds(d.getMilliseconds() + 1)
+    p = path.join(dir, `manifest.${stamp(d)}.bak`)
+  }
+  return p
 }
 
 // 反复保存不该攒出一屋子备份：只留最近 KEEP_BACKUPS 份。
