@@ -212,8 +212,10 @@ function reroutesTorch (ch) {
 
 // 未选后端也可能必须重路由：Linux 的 PyPI torch 本来就是 CUDA 版，
 //   推荐又是 CPU 时照默认装会把 CUDA 版装进没有 N 卡的环境（Linux CPU 陷阱）。
+//   只认显式声明的目标（platform）：调用方什么都没给时计划必须原样，探测只读不写。
 function torchMustReroute (ch, recommended) {
   if (reroutesTorch(ch)) return true
+  if (ch.platform == null) return false
   return !ch.backend && pypiTorchBackend(ch.platform) === 'cuda' && recommended === 'cpu'
 }
 
