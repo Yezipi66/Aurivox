@@ -17,6 +17,12 @@ const {
   CLI_CANDIDATES,
 } = require('../core/cliHelp')
 
+const { spawnSync } = require('node:child_process')
+// 提取器要起解释器：仓库自带的平台解释器 CI 上没有，用 PATH 上的 Python 顶上。
+const PYTHON = ['python3', 'python'].find((cmd) => {
+  try { return spawnSync(cmd, ['--version'], { timeout: 10000 }).status === 0 } catch { return false }
+}) || null
+
 const ROOT = path.join(__dirname, '..', '..', '..')
 
 // fixture 数据里可以有具体引擎名（那是要验证的输入），
@@ -323,7 +329,7 @@ test('findCliFiles 在真目录里找得到 CLI 源码', () => {
   console.log(`  找到：${rels.join(', ')}`)
 })
 
-test('parser 写在文件后半段（4KB 之后）的 CLI 也找得到，提取器也认（[实测] VoxCPM 的 cli.py）', () => {
+test('parser 写在文件后半段（4KB 之后）的 CLI 也找得到，提取器也认（[实测] VoxCPM 的 cli.py）', { skip: PYTHON ? false : '没有可用的 Python 解释器，提取器起不来' }, () => {
   // 只读文件头 4KB 时，这种 CLI 被漏掉，扫到的只剩 scripts/ 下的测试脚本。
   //   JS 的 findCliFiles 与 Python 提取器各有一份发现逻辑，两边都要认。
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clihelp-late-'))
@@ -340,7 +346,7 @@ test('parser 写在文件后半段（4KB 之后）的 CLI 也找得到，提取�
     assert.ok(fs.statSync(path.join(dir, 'src', 'pkg', 'cli.py')).size > 4096, '夹具没超过 4KB，测不到这条')
     const rels = findCliFiles(dir)
     assert.deepStrictEqual(rels, [path.join('src', 'pkg', 'cli.py')])
-    const r = collectCliHelp({ dir })
+    const r = collectCliHelp({ dir, python: PYTHON })
     assert.strictEqual(r.ok, true, r.error)
     assert.ok(r.flags.some((f) => f.dest === 'late_flag'), `提取器没认出文件后半段的开关：${JSON.stringify(r.sources)}`)
   } finally {

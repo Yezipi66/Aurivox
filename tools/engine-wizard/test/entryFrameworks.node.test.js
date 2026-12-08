@@ -92,7 +92,7 @@ function planted (files) {
 function scan (body, file = 'inference.py') {
   const root = planted({ [file]: body })
   try {
-    const help = collectCliHelp({ dir: root })
+    const help = collectCliHelp({ dir: root, python: PYTHON })
     const draft = buildCliDraft(help)
     return { help, draft, names: (draft.args || []).map((a) => a.name) }
   } finally {
@@ -142,7 +142,7 @@ test('三种框架扫出来的参数足够认出推理入口（四类齐全）',
   for (const body of [CLICK, TYPER, FIRE]) {
     const root = planted({ 'inference.py': body })
     try {
-      const help = collectCliHelp({ dir: root })
+      const help = collectCliHelp({ dir: root, python: PYTHON })
       const draft = buildCliDraft(help)
       const params = (draft.args || []).map((a) => ({
         source: 'cli', name: a.name, target: a.flag, kind: a.type || 'str',
