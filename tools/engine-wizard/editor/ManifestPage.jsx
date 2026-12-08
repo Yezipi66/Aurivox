@@ -11,6 +11,7 @@ import EngineScanZone from './EngineScanZone'
 import EngineIdentity from './EngineIdentity'
 import { computeCliFill, computePythonFill, withPythonEntryFromScan } from './scanAutofill'
 import { modelFilesOf } from './declarationFill'
+import { withDeclaredPostFromRecord } from './manifestAutoFill'
 import { PARAM_MIME, dragLabelOf, isParamTaken, addParamsFromScan, syncParamsFromScan, scanParamFor } from './paramDrop'
 import { entryFileOf } from './entryChoiceField'
 import { scopeParams } from './paramScope'
@@ -303,7 +304,9 @@ export default function ManifestPage ({
           if (base.output_formats === undefined && Array.isArray(patch.output_formats) && patch.output_formats.length) {
             next.output_formats = patch.output_formats
           }
-          return next
+          // 第 3 步暂存的下载后处理声明由重扫并入草稿：记录有声明才覆盖，
+          //   落盘仍走第 5 步保存；第 3 步不直接改名片。
+          return withDeclaredPostFromRecord(next, j.declared_post)
         })
         // confidence 与 matched 同一趟扫描算出来，界面靠它把自动填值分成确定 / 推测两档。
         setAutofill({ matched: result.matched, argList: result.argList,

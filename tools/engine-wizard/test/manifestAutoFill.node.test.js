@@ -17,6 +17,7 @@ let shouldAutoFillCheckpoints
 let withAutoFilledCheckpoints
 let manifestForEngineSwitch
 let checkpointOwner
+let withDeclaredPostFromRecord
 
 test('加载 manifestAutoFill.js', async () => {
   const m = await import(pathToFileURL(AUTO_FILL).href)
@@ -24,6 +25,7 @@ test('加载 manifestAutoFill.js', async () => {
   withAutoFilledCheckpoints = m.withAutoFilledCheckpoints
   manifestForEngineSwitch = m.manifestForEngineSwitch
   checkpointOwner = m.checkpointOwner
+  withDeclaredPostFromRecord = m.withDeclaredPostFromRecord
   assert.strictEqual(typeof shouldAutoFillCheckpoints, 'function')
   assert.strictEqual(typeof withAutoFilledCheckpoints, 'function')
   assert.strictEqual(typeof manifestForEngineSwitch, 'function')
@@ -237,4 +239,23 @@ test('换引擎：清完的名片不会指向上一台的路径（整条链查�
   assert.ok(!dumped.includes('cosyvoice'),
     '清完的名片里还有上一台的名字：' + dumped)
   assert.ok(!dumped.includes('CosyVoice'), '清完的名片里还有上一台的类名：' + dumped)
+})
+
+
+test('withDeclaredPostFromRecord：记录有声明覆盖 models.post_download，原对象不动', () => {
+  const m = { id: 'demo', models: { required: [], post_download: { command: ['python'] } } }
+  const out = withDeclaredPostFromRecord(m, { mkdir: ['out'] })
+  assert.deepStrictEqual(out.models.post_download, { mkdir: ['out'] })
+  assert.deepStrictEqual(out.models.required, [])
+  assert.deepStrictEqual(m.models.post_download, { command: ['python'] })
+})
+
+test('withDeclaredPostFromRecord：无声明或非法声明原样返回', () => {
+  const m = { id: 'demo', models: { post_download: { command: ['python'] } } }
+  assert.strictEqual(withDeclaredPostFromRecord(m, null), m)
+  assert.strictEqual(withDeclaredPostFromRecord(m, undefined), m)
+  assert.strictEqual(withDeclaredPostFromRecord(m, 'x'), m)
+  assert.strictEqual(withDeclaredPostFromRecord(m, []), m)
+  const out = withDeclaredPostFromRecord({ id: 'demo' }, { mkdir: ['out'] })
+  assert.deepStrictEqual(out.models, { post_download: { mkdir: ['out'] } })
 })

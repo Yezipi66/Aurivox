@@ -1924,15 +1924,31 @@ function buildPostActionsPayload (root, id) {
   let man = null
   try { man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) } catch { /* 无名片 */ }
   const models = manifestModelsOf(man)
-  const raw = (models && models.post_download) || null
+  // declared 的来源：第 3 步向导记录优先（本轮保存的去处），名片值兜底（手写名片仍显示）。
+  const raw = readWizardRecord(root, id).post_download || (models && models.post_download) || null
   const { scanDeclaredPostActions } = require('./postScan')
   return { declared: raw, suggestions: scanDeclaredPostActions(dir) }
 }
 
 // GET /wizard/declared-post?id=          读当前声明与建议
-// POST /wizard/declared-post {id, post}  写回名片 models.post_download；post 为 null 清空声明
-//   写盘前先过名片解析器：路径相对性、压缩格式、占位符都在那一层把关，
-//   写出去的名片永远是自己能解析的。
+// POST /wizard/declared-post {id, post}  第 3 步保存声明：不直接写名片，
+//   声明暂存 engines/<id>/wizard.json 的 post_download 键，第 4 步重新扫描时
+//   并入名片草稿，经 /wizard/save 落盘；引擎还没有名片时什么也不写（使用者未到第 4 步）。
+//   落记录前先过名片解析器：路径相对性、压缩格式、占位符都在那一层把关，
+//   记录里的声明永远是自己能解析的形状。
+// 向导记录（engines/<id>/wizard.json）的读改写：下载落点与下载后处理声明共用一份，
+//   各写入口都只改自己的键，不得整文件覆写别的键。
+function readWizardRecord (root, id) {
+  try { return JSON.parse(fs.readFileSync(path.join(root, 'engines', id, 'wizard.json'), 'utf8')) } catch { return {} }
+}
+
+function writeWizardRecord (root, id, mutate) {
+  const rec = readWizardRecord(root, id)
+  mutate(rec)
+  fs.mkdirSync(path.join(root, 'engines', id), { recursive: true })
+  fs.writeFileSync(path.join(root, 'engines', id, 'wizard.json'), JSON.stringify(rec, null, 2) + '\n')
+}
+
 function handleDeclaredPost (req, res) {
   if (!req.url || !req.url.startsWith('/wizard/declared-post')) return false
   const url = new URL(req.url, 'http://x')
@@ -1949,39 +1965,37 @@ function handleDeclaredPost (req, res) {
     const { id, post, root: rootOverride } = body || {}
     if (!id) { json(res, 400, { ok: false, error: 'id is required' }); return }
     const root = rootOverride || projectRoot() || ''
-    const manPath = path.join(root, 'engines', id, 'manifest.json')
-    let man
-    try { man = JSON.parse(fs.readFileSync(manPath, 'utf8')) } catch (e) {
-      json(res, 400, { ok: false, code: 'MANIFEST_READ_FAILED', error: e.message })
-      return
-    }
+    // 声明先过名片解析器再落记录：路径相对性、压缩格式、占位符都在那一层把关。
+    //   空对象与 null 同义：都是清空记录里的声明。
+    let parsed = null
     try {
-      if (post === null || (post && typeof post === 'object' && !Array.isArray(post)
-        && Object.keys(post).length === 0)) {
-        const models = manifestModelsOf(man)
-        if (models) delete models.post_download
-      } else {
+      if (!(post === null || (post && typeof post === 'object' && !Array.isArray(post)
+        && Object.keys(post).length === 0))) {
         const { parseModelsPostDownload } = require(
           path.join(__dirname, '..', '..', '..', 'lib', 'engines', 'profile', 'models.js'))
-        const models = manifestModelsOf(man)
-        if (models) {
-          models.post_download = parseModelsPostDownload({ id }, post)
-        } else {
-          man.models = { post_download: parseModelsPostDownload({ id }, post) }
-        }
+        parsed = parseModelsPostDownload({ id }, post)
       }
     } catch (e) {
       json(res, 400, { ok: false, code: e.code || 'DECLARED_POST_INVALID',
         error: e.message, errorZh: e.errorZh || e.message })
       return
     }
-    try {
-      fs.writeFileSync(manPath, JSON.stringify(man, null, 2) + '\n')
-    } catch (e) {
-      json(res, 500, { ok: false, code: 'MANIFEST_WRITE_FAILED', error: e.message })
+    // 引擎还没有名片：使用者尚未走到第 4 步，第 3 步什么也不写。
+    if (!fs.existsSync(path.join(root, 'engines', id, 'manifest.json'))) {
+      json(res, 200, { ok: true, manifestPresent: false, ...buildPostActionsPayload(root, id) })
       return
     }
-    json(res, 200, { ok: true, ...buildPostActionsPayload(root, id) })
+    // 已有名片：声明暂存向导记录，第 4 步重新扫描并入名片草稿后经 /wizard/save 落盘。
+    try {
+      writeWizardRecord(root, id, (rec) => {
+        if (parsed) rec.post_download = parsed
+        else delete rec.post_download
+      })
+    } catch (e) {
+      json(res, 500, { ok: false, code: 'WIZARD_RECORD_WRITE_FAILED', error: e.message })
+      return
+    }
+    json(res, 200, { ok: true, manifestPresent: true, ...buildPostActionsPayload(root, id) })
   })
   return true
 }
@@ -2043,9 +2057,12 @@ function handleDownloadDir (req, res) {
     if (!rel) { json(res, 400, { ok: false, error: '存放位置不合法（需引擎目录内的相对路径）' }); return }
     const dir = path.join(root, 'engines', id)
     fs.mkdirSync(dir, { recursive: true })
-    // 手动改 → 记全局（项目根相对），来源 manual。
-    fs.writeFileSync(path.join(dir, 'wizard.json'),
-      JSON.stringify({ downloadDir: `engines/${id}/${rel}`, source: 'manual', updatedAt: new Date().toISOString() }, null, 2))
+    // 手动改 → 记全局（项目根相对），来源 manual；读旧记录合并，不抹掉 post_download 等别的键。
+    writeWizardRecord(root, id, (rec) => {
+      rec.downloadDir = `engines/${id}/${rel}`
+      rec.source = 'manual'
+      rec.updatedAt = new Date().toISOString()
+    })
     json(res, 200, { ok: true, dir: `engines/${id}/${rel}` })
   })
   return true
@@ -2166,10 +2183,12 @@ function writeDownloadSnapshot (root, id) {
   // 自动（下载写盘）→ 记相对（引擎内），与手动改的全局记法区分。
   const engineRel = toEngineRel(rel, id) || 'checkpoints'
   try {
-    const dir = path.join(root, 'engines', id)
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'wizard.json'),
-      JSON.stringify({ downloadDir: engineRel, source: 'post_download', updatedAt: new Date().toISOString() }, null, 2))
+    // 读旧记录合并：不抹掉第 3 步暂存的 post_download 声明。
+    writeWizardRecord(root, id, (rec) => {
+      rec.downloadDir = engineRel
+      rec.source = 'post_download'
+      rec.updatedAt = new Date().toISOString()
+    })
   } catch { /* 记录写不了不影响下载 */ }
 }
 
@@ -3473,6 +3492,13 @@ function handleDiscover (req, res) {
       try { manifest = fromV011(JSON.parse(fs.readFileSync(mf, 'utf8'))) } catch { manifest = {} }
     }
 
+    // 第 3 步暂存的下载后处理声明：随扫描结果一起送回，前端重扫写回时并入名片草稿。
+    let declaredPost = null
+    try {
+      const wj = JSON.parse(fs.readFileSync(path.join(dir, 'wizard.json'), 'utf8'))
+      declaredPost = (wj && wj.post_download) || null
+    } catch { declaredPost = null }
+
     // 形态由调用方指定时，只跑那一条路。
     //   python 形态不需要 cli 的 argparse 扫描：那一步要解析整个仓库的脚本，
     //   结果又被按形态筛掉，白花的成本全落在「扫描参数」的等待上。
@@ -3641,6 +3667,7 @@ function handleDiscover (req, res) {
       python_entry_suggested: reflectEntry,
         declare_hints: { audio_params: [], weight_slots: [], output_formats: [], format_arg: null },
         suggested_call: null,
+        declared_post: declaredPost,
         notes,
         counts: { cli: 0, python: 0, total: 0 },
         ...(pythonEntries.length ? {} : { error: '未能发现参数，请手工填写' }),
@@ -3750,6 +3777,7 @@ function handleDiscover (req, res) {
         } catch { return { audio_params: [], weight_slots: [], output_formats: [], format_arg: null } }
       })(),
       suggested_call: cliDraft && cliDraft.ok ? cliDraft.suggested_call : null,
+      declared_post: declaredPost,
       notes,
       counts: {
         cli: cliArgs.length,

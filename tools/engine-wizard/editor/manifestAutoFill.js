@@ -112,3 +112,16 @@ export function withAutoFilledCheckpoints (manifest, checkpointsPath) {
     runtime: { ...rt, checkpoints: checkpointsPath },
   }
 }
+/**
+ * 第 4 步重扫写回时，把第 3 步暂存的下载后处理声明并入名片草稿。
+ * 记录里有声明就覆盖 models.post_download（第 3 步是这个字段的声明入口），
+ * 记录为空或没有声明就原样返回，不动名片里已有的值。
+ * @param {object} manifest 当前名片草稿
+ * @param {object|null} declared 第 3 步向导记录里的 models.post_download 声明
+ * @returns {object} 并入后的新名片（原对象不动）
+ */
+export function withDeclaredPostFromRecord (manifest, declared) {
+  if (!declared || typeof declared !== 'object' || Array.isArray(declared)) return manifest
+  const models = (manifest && manifest.models) || {}
+  return { ...manifest, models: { ...models, post_download: declared } }
+}

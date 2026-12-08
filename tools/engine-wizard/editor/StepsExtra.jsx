@@ -91,7 +91,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
     } catch (e) { setErr(e.message) } finally { setDirBusy(false) }
   }
 
-  // 把编辑中的草稿写回名片。后端过名片解析器：路径相对性、压缩格式都在那一层把关。
+  // 把编辑中的草稿暂存到向导记录：第 3 步不直接写名片，第 4 步重扫并入后经保存落盘。
   const savePostActions = async (post) => {
     if (!id || postBusy) return
     setPostBusy(true)
@@ -104,8 +104,11 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
       if (j && j.ok) {
         setPostDeclared(j.declared || null); setPostSuggest(j.suggestions || { extract: [], mkdir: [] })
         setPostEditing(false); setPostDraft(null)
-        setPostNote(t('Saved to the manifest; downloads run these steps after each file lands.',
-          '已写进名片；文件下载落位后按声明执行。'))
+        setPostNote(j.manifestPresent === false
+          ? t('No manifest yet: nothing is written; declare again after the manifest exists (step 4).',
+            '引擎还没有名片；第 3 步不落盘，等第 4 步建好名片再来声明。')
+          : t('Stored in the wizard record; rescan at step 4 and save to write it into the manifest.',
+            '已暂存到向导记录；第 4 步重新扫描并保存后才会写进名片。'))
         if (onChange) onChange()
       } else {
         setPostNote(t('Save failed; the manifest is unchanged.',
@@ -304,8 +307,8 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
   const [entryOut, setEntryOut] = React.useState([])
   // 命令默认一行（超长省略），点「展开」才看全。命令里有解释器绝对路径，很长。
   const [expandedCmds, setExpandedCmds] = React.useState(() => new Set())
-  // 下载后处理：名片声明（extract / mkdir）+ 上游脚本扫出的建议。建议只是预填，
-  //   手填权威：保存时手上的草稿才是要写进名片的。
+  // 下载后处理：向导记录里的声明（extract / mkdir）+ 上游脚本扫出的建议。建议只是预填，
+  //   手填权威：保存时手上的草稿才是要暂存进向导记录的声明。
   const [postOpen, setPostOpen] = React.useState(false)
   const [postDeclared, setPostDeclared] = React.useState(null)
   const [postSuggest, setPostSuggest] = React.useState({ extract: [], mkdir: [] })
@@ -1191,7 +1194,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                     )}
                   </div>
                 )}
-                {/* 下载后处理：解压与建目录按名片声明执行，建议只是预填。 */}
+                {/* 下载后处理：解压与建目录按名片声明执行；声明经第 4 步重扫并入后由保存落盘，建议只是预填。 */}
                 {id && (
                   <div style={{ marginTop: 'var(--sp-8)', ...(builtinEntries.length || scannedEntries.length
                     ? { borderTop: '1px solid var(--border)', paddingTop: 'var(--sp-8)' } : null) }}>
@@ -1200,8 +1203,8 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPostOpen(!postOpen) } }}
                       aria-expanded={postOpen}
                       style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span>{t('Post-download steps: extract and directories declared in the manifest.',
-                        '下载后处理：名片声明的解压与建目录。')}</span>
+                      <span>{t('Post-download steps: declared extract and directory setup.',
+                        '下载后处理：声明的解压与建目录。')}</span>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <span className="badge badge-neutral">
                           {((postDeclared && ((postDeclared.extract || []).length + (postDeclared.mkdir || []).length)) || 0)} {t('items', '项')}
@@ -1233,7 +1236,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                                 ))}
                               </>
                             ) : (
-                              <div className="field-hint">{t('No post-download steps declared.', '名片没有声明下载后处理。')}</div>
+                              <div className="field-hint">{t('No post-download steps declared.', '还没有声明下载后处理。')}</div>
                             )}
                             {(postSuggest.extract.length > 0 || postSuggest.mkdir.length > 0) && (
                               <div className="field-hint" style={{ marginTop: 6 }}>
@@ -1308,7 +1311,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                                     .filter((x) => x.archive && x.to),
                                   mkdir: postDraft.mkdir.map((x) => x.trim()).filter(Boolean),
                                 })}>
-                                {postBusy ? t('Saving', '保存中') : t('Save to manifest', '保存进名片')}
+                                {postBusy ? t('Saving', '保存中') : t('Store declaration', '暂存声明')}
                               </button>
                               <button className="btn btn-sm" type="button" disabled={postBusy}
                                 onClick={() => { setPostEditing(false); setPostDraft(null) }}>
