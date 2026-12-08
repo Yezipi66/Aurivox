@@ -70,7 +70,7 @@ function recommendBackend (gpus) {
   return {
     recommended: 'cpu',
     confidence: 'fallback',
-    reason: 'No accelerator detected — falling back to CPU.',
+    reason: 'No accelerator detected. Falling back to CPU.',
     reasonZh: '未检测到可用的加速器，已回退 CPU',
     fellBack: true,
   }
@@ -108,10 +108,10 @@ function inspectHardware () {
     confidence: rec.confidence,
     fellBack: !!rec.fellBack,
     caveat: gpus.length === 0
-      ? 'No accelerator detected — falling back to CPU. CPU inference is very slow and fine-tuning is unavailable.'
-      : 'Matched by detected GPU model — not verified by actually running on this machine.',
+      ? 'No accelerator detected, so CPU is suggested. CPU inference is very slow and fine-tuning is unavailable. This was not verified by actually running on this machine.'
+      : 'Matched by detected GPU model. This was not verified by actually running on this machine.',
     caveatZh: gpus.length === 0
-      ? '未检测到任何加速设备，已回退 CPU。CPU 推理速度很慢，微调不可用。'
+      ? '未检测到任何加速设备，建议用 CPU。CPU 推理速度很慢，微调不可用。此建议未在本机运行验证。'
       : '按已识别的显卡型号匹配，未在本机运行验证。',
     preferenceOrder: BACKEND_PREFERENCE,
     options: BACKEND_PREFERENCE,
