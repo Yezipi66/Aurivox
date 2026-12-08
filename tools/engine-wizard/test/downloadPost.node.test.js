@@ -32,14 +32,28 @@ function plantManifest (root, post) {
 }
 
 function zipDir (srcDir, zipPath) {
-  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-    `Compress-Archive -Path (Join-Path '${srcDir.replace(/'/g, "''")}' '*') -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`],
-    { windowsHide: true, encoding: 'utf8' })
-  assert.strictEqual(r.status, 0, `Compress-Archive failed: ${r.stderr}`)
+  if (process.platform === 'win32') {
+    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+      `Compress-Archive -Path (Join-Path '${srcDir.replace(/'/g, "''")}' '*') -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`],
+      { windowsHide: true, encoding: 'utf8' })
+    assert.strictEqual(r.status, 0, `Compress-Archive failed: ${r.stderr}`)
+    return
+  }
+  // 非 Windows 没有 powershell：用 zip 压（ubuntu runner 自带），条目同样落在包根。
+  const r = spawnSync('zip', ['-r', zipPath, '.'], { cwd: srcDir, encoding: 'utf8' })
+  assert.strictEqual(r.status, 0, `zip failed: ${r.stderr}`)
 }
 
+let tarIsGNU = null
 function tarDir (srcDir, tarPath) {
-  const r = spawnSync('tar', ['-czf', tarPath, '-C', srcDir, '.'], { encoding: 'utf8' })
+  const args = ['-czf', tarPath, '-C', srcDir, '.']
+  // 夹具同样撞 GNU tar 的盘符坑：Git 的 GNU tar 要 --force-local，系统 bsdtar 不认它也不需要。
+  if (process.platform === 'win32' && tarIsGNU === null) {
+    const v = spawnSync('tar', ['--version'], { encoding: 'utf8' })
+    tarIsGNU = v.status === 0 && /GNU tar/.test(String(v.stdout || ''))
+  }
+  if (process.platform === 'win32' && tarIsGNU) args.unshift('--force-local')
+  const r = spawnSync('tar', args, { encoding: 'utf8' })
   assert.strictEqual(r.status, 0, `tar failed: ${r.stderr}`)
 }
 

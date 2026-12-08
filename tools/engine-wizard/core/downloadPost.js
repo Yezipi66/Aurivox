@@ -97,6 +97,18 @@ function encodedPowerShell (command) {
   return Buffer.from(command, 'utf16le').toString('base64')
 }
 
+// Windows 的 GNU tar（Git 自带）把盘符冒号当远程主机，需要 --force-local；
+//   系统自带的 bsdtar 不认这个选项也不需要它，按 tar 版本探测一次。
+let tarIsGNU = null
+function tarWantsForceLocal () {
+  if (process.platform !== 'win32') return false
+  if (tarIsGNU === null) {
+    const v = spawnSync('tar', ['--version'], { windowsHide: true, encoding: 'utf8', timeout: 10000 })
+    tarIsGNU = v.status === 0 && /GNU tar/.test(String(v.stdout || ''))
+  }
+  return tarIsGNU
+}
+
 // 解压一个压缩包到目标目录；解压后校验目标目录存在且非空。
 // @param {{root:string, id:string, archive:string, to:string, timeoutMs?:number}} input
 // @returns {{ok:true, tool:string, target:string} | {ok:false, code:string, error:string, errorZh:string}}
@@ -147,7 +159,9 @@ function extractArchive (input = {}) {
       { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 })
   } else {
     tool = 'tar'
-    r = spawnSync('tar', ['-xf', src, '-C', target],
+    const tarArgs = ['-xf', src, '-C', target]
+    if (tarWantsForceLocal()) tarArgs.unshift('--force-local')
+    r = spawnSync('tar', tarArgs,
       { windowsHide: true, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 })
   }
   if (!r || r.status !== 0) {
