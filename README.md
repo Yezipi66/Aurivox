@@ -145,11 +145,8 @@ start.bat
 |---|---|---|
 | `gpt-sovits` | `http://127.0.0.1:9880` | `logs/gpt-sovits.log`、`logs/gpt-sovits.err.log` |
 | `indextts2` | `http://127.0.0.1:9881` | `logs/indextts2.log`、`logs/indextts2.err.log` |
-| `cosyvoice2` | `http://127.0.0.1:9882` | `logs/cosyvoice2.log`、`logs/cosyvoice2.err.log` |
-| `cosyvoice-300m-sft` | `http://127.0.0.1:9892` | `logs/cosyvoice-300m-sft.log`、`logs/cosyvoice-300m-sft.err.log` |
 
-> ⚠️ **2026-10-04 补齐**：这张表从前只有两台，后两台是接 CosyVoice 时加的，
-> 忘了同步。⚠️ **别把它当权威** —— 端口由每台自己的名片 `default_base_url` 说，
+> ⚠️ **别把它当权威** —— 端口由每台自己的名片 `default_base_url` 说，
 > 权威是 `engines/<id>/manifest.json`；`GET /api/health` 的 `engines[]` 会把
 > 在册的 id / base_url / online 全部列出来（[实测] 2026-10-04 四台全 `online:false`）。
 

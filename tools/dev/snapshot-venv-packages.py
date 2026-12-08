@@ -51,7 +51,6 @@ def main():
         ('venv', '根 venv（平台自己的，7GB —— A19 要清掉的就是它）'),
         ('engines/gpt-sovits/.venv', 'GSV 引擎 venv（与根 venv 是同一套包 + humanize）'),
         ('engines/indextts2/.venv', 'IndexTTS2 引擎 venv'),
-        ('engines/cosyvoice2/.venv', 'CosyVoice2 引擎 venv（本机唯一活着的）'),
     ]
 
     lines = []
