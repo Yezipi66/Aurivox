@@ -988,8 +988,10 @@ async function runEnv (input = {}) {
     // torchcodec 补装步：执行期先探测渠道（torch 索引优先、PyPI 兜底），按胜出渠道装。
     //   全部渠道都解析不出时如实报错并列出已探测渠道；探测失败则整步不装。
     if (step.torchcodec) {
-      const uv0 = argv[0]
-      const channelArgs = argv.slice(4)
+      // 探测与安装都用解析后的完整 uv 前缀：PATH 上是 1 个 token，venv 自带时是 3 个（python -m uv）。
+      //   只取 argv[0] 会变成 python 直接找 pip 脚本，探测两个渠道都必失败。
+      const uvPrefix = argv.slice(0, argv.length - (step.argv.length - 1))
+      const channelArgs = step.argv.slice(4)
       // 探测谁的执行权在调用方：显式注入 probeTorchcodec 就用注入的；
       //   注入了 runStep（调用方接管执行，测试场景）时跳过真探测、沿用计划渠道；
       //   都没注入才真探测（torch 索引优先、PyPI 兜底）。
@@ -999,10 +1001,10 @@ async function runEnv (input = {}) {
       }
       candidates.push({ channel: 'pypi' })
       const probeRes = typeof input.probeTorchcodec === 'function'
-        ? input.probeTorchcodec({ candidates })
+        ? input.probeTorchcodec({ candidates, uvPrefix })
         : (input.runStep && input.runStep !== runOne
           ? { ok: true, channel: step.torchcodec.override || 'torch-index', version: null }
-          : probeTorchcodecChannels({ candidates, uvPrefix: [uv0] }))
+          : probeTorchcodecChannels({ candidates, uvPrefix }))
       if (!probeRes.ok) {
         const fail = probeFailureResult(probeRes.probed)
         return {
@@ -1013,7 +1015,7 @@ async function runEnv (input = {}) {
           noteZh: 'torchcodec 没有开始安装；环境其余部分不受影响。',
         }
       }
-      argv.splice(0, argv.length, uv0, 'pip', 'install', 'torchcodec',
+      argv.splice(0, argv.length, ...uvPrefix, 'pip', 'install', 'torchcodec',
         ...(probeRes.channel === 'pypi' ? [] : channelArgs))
       step.torchcodecChannel = probeRes.channel
       step.torchcodecVersion = probeRes.version

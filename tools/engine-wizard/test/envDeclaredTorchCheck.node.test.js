@@ -129,3 +129,30 @@ test('没选后端：只报实测是哪一档，不判不一致', async () => {
   assert.strictEqual(r.backendMismatch, false)
   assert.match(r.noteZh, /torch 是 CPU 版/)
 })
+
+test('torchcodec 探测与安装步的 uv 前缀必须是完整解析前缀（python -m uv），不许只传 argv[0]', async () => {
+  const { root } = mkEngine('codecprefix', 'torch\ntorchaudio\n')
+  const ran = []
+  const seen = []
+  const r = await envMod.runEnv({
+    id: 'codecprefix', root, execute: true, manifest: {},
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push({ argv: argv.slice() })
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchcodec: (p) => {
+      seen.push(p)
+      return { ok: true, channel: 'pypi', version: null }
+    },
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  assert.strictEqual(seen.length, 1, 'torchcodec 步必须恰好探测一次')
+  const codecRun = ran.find((s) => s.argv.includes('torchcodec'))
+  assert.ok(codecRun, '执行里必须有 torchcodec 安装步')
+  const at = codecRun.argv.indexOf('pip')
+  assert.ok(at > 0, `安装步形状异常：${codecRun.argv.join(' ')}`)
+  assert.deepStrictEqual(seen[0].uvPrefix, codecRun.argv.slice(0, at),
+    '探测收到的 uv 前缀必须与实际执行的前缀一致（完整 python -m uv）')
+  assert.deepStrictEqual(codecRun.argv.slice(at, at + 3), ['pip', 'install', 'torchcodec'])
+})

@@ -95,3 +95,25 @@ test('buildTorchcodecInstallArgv — 渠道参数原样跟在包名后面', () =
     ['uv', 'pip', 'install', 'torchcodec', '--index-url', 'https://download.pytorch.org/whl/xpu'])
   assert.deepStrictEqual(buildTorchcodecInstallArgv([]), ['uv', 'pip', 'install', 'torchcodec'])
 })
+
+test('probeTorchcodecChannels — 探测 argv 带完整 uv 前缀（python -m uv），不把 pip 当脚本找', () => {
+  const calls = []
+  const exec = (argv) => {
+    calls.push(argv.slice())
+    return { status: 0, stdout: 'Would install torchcodec-0.8.1' }
+  }
+  const py = 'C:/engine/.venv/Scripts/python.exe'
+  const r = probeTorchcodecChannels({
+    candidates: [
+      { channel: 'xpu', args: ['--index-url', 'https://download.pytorch.org/whl/xpu'] },
+      { channel: 'pypi' },
+    ],
+    exec,
+    uvPrefix: [py, '-m', 'uv'],
+  })
+  assert.strictEqual(r.ok, true)
+  assert.deepStrictEqual(calls[0], [
+    py, '-m', 'uv', 'pip', 'install', '--dry-run', 'torchcodec',
+    '--index-url', 'https://download.pytorch.org/whl/xpu',
+  ])
+})
