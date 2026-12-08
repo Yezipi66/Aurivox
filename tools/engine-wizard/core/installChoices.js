@@ -142,7 +142,7 @@ function lockRoute (dir, guess, ch, recommended) {
   const hw = require('./hardware')
   let text = ''
   try { text = fs.readFileSync(path.join(dir, guess.from), 'utf8') } catch (e) { text = '' }
-  const pin = text ? hw.readTorchPin(text) : null
+  const pin = text ? hw.readTorchPin(text, ch.platform) : null
   const family = (text && hw.readTorchFamilyPins(text)) || []
   const wanted = family.filter((p) => !ch.exclude.has(p.name))
 
@@ -162,7 +162,7 @@ function lockRoute (dir, guess, ch, recommended) {
         const pyForAbi = ch.pythonVersion
           || (declaredPy ? declaredPy.version : PLATFORM_BASE_PYTHON)
         const abi = abiTag(pyForAbi)
-        const family = platformFamily(process.platform)
+        const family = platformFamily(ch.platform || process.platform)
         if (!abi || !family || !minTorchFor(ch.backend, abi, family)) {
           return noTorchWheelError(ch.backend, pyForAbi, family)
         }
@@ -208,6 +208,13 @@ function pypiTorchBackend (platform) {
 function reroutesTorch (ch) {
   if (!ch.backend) return false
   return ch.backend !== pypiTorchBackend(ch.platform)
+}
+
+// 未选后端也可能必须重路由：Linux 的 PyPI torch 本来就是 CUDA 版，
+//   推荐又是 CPU 时照默认装会把 CUDA 版装进没有 N 卡的环境（Linux CPU 陷阱）。
+function torchMustReroute (ch, recommended) {
+  if (reroutesTorch(ch)) return true
+  return !ch.backend && pypiTorchBackend(ch.platform) === 'cuda' && recommended === 'cpu'
 }
 
 /**
@@ -411,7 +418,7 @@ function declaredDeps (dir, guess) {
 function pipRoute (dir, guess, ch, recommended, route, write) {
   const torch = []
   const target = ch.backend || recommended
-  if (reroutesTorch(ch)) {
+  if (torchMustReroute(ch, recommended)) {
     for (const s of declaredSpecs(dir, guess, route)) {
       const n = specName(s)
       if (TORCH_TRIO.includes(n) && !ch.exclude.has(n)) torch.push(s.replace(/\+[\w.]+/, ''))
@@ -712,8 +719,19 @@ function applyInstallChoices (dir, guess, input = {}) {
   //   相同时（Windows 为 CPU，Linux 为 CUDA），主安装命令无需改写；仍按「已改动」
   //   处理会让界面显示已应用，实际装法一字未变。与推荐后端比较不算数：Intel
   //   机器上推荐 ipex，而 PyPI 给的是 CPU，选 ipex 必须改写，选 CPU 不该改写。
-  const changed = ch.exclude.size > 0 || reroutesTorch(ch)
+  const changed = ch.exclude.size > 0 || torchMustReroute(ch, recommended)
   if (!summary.supported || !changed) {
+    // 明确选了后端、而它与 PyPI 默认一致时照锁装：推导装法时按真机推荐预埋的
+    //   跳包与补装建议要剥掉，不然无 GPU 机器上的推荐会悄悄盖掉界面上的选择。
+    if (ch.backend && route === 'lock') {
+      const argv = []
+      for (let i = 0; i < guess.argv.length; i += 1) {
+        if (guess.argv[i] === '--no-install-package') { i += 1; continue }
+        argv.push(guess.argv[i])
+      }
+      return { guess: { ...guess, argv, alternative: null },
+        choices: { ...summary, applied: false }, specs: upstreamSpecs(dir, guess) }
+    }
     // 没有要改的版本时，界面照样要显示「最终要装的那条 spec」。
     //   这一份就是上游原文（没改过就是它），但仍由后端给，
     //   免得界面与后端各认一份、各拼一条出来。

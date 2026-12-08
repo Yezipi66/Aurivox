@@ -156,7 +156,11 @@ test('Linux 上目标是 CPU：哪怕没选后端，torch 也改走 CPU 官方 i
   assert.strictEqual(r.choices.applied, true)
   assert.ok(r.guess.argv.includes('--excludes'), r.guess.argv.join(' '))
   const then = r.guess.alternative.then
-  assert.deepStrictEqual(then.slice(0, 5), ['uv', 'pip', 'install', 'torch>=2.8.0', 'torchaudio>=2.8.0'])
+  assert.deepStrictEqual(then.slice(0, 3), ['uv', 'pip', 'install'])
+  assert.ok(then.includes('torch>=2.8.0') && then.includes('torchaudio>=2.8.0'),
+    '上游声明的 torch 系要原样进重装清单')
+  assert.ok(then.includes('--reinstall-package'),
+    'PyPI 装过的同名 CPU 版会挡住重装，必须强制重装索引里的才生效')
   assert.strictEqual(then[then.indexOf('--index-url') + 1], 'https://download.pytorch.org/whl/cpu')
   fs.rmSync(dir, { recursive: true, force: true })
 })

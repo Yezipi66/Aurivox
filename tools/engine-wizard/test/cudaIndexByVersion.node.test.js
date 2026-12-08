@@ -74,6 +74,8 @@ function planFor (version, pyVersion, backend = 'cuda') {
   const { root, id } = engineWith(version, pyVersion)
   return envMod.buildEnvPlan({
     id, root, manifest: {}, backend, recommendedBackend: 'cpu',
+    // 场景钉在 Windows（PyPI torch 是 CPU 版）：选 CUDA 必须重路由到官方索引。
+    platform: 'win32',
   })
 }
 

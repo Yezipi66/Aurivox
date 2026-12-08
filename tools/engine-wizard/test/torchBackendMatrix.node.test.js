@@ -22,7 +22,8 @@ const support = require('../core/backendTorchSupport.js')
 
 const BACKENDS = ['cuda', 'ipex', 'rocm', 'cpu']
 const PYS = ['3.9', '3.11', '3.13', '3.14']
-const family = support.platformFamily(process.platform)
+// 场景钉在 Windows（PyPI torch 是 CPU 版）：换后端必须触发重路由；判据表与实现同用这一族。
+const family = support.platformFamily('win32')
 const abiOf = (v) => `cp${v.replace('.', '')}`
 const indexUrlOf = (b) => `${support.PYTORCH_INDEX_ROOT}${support.BACKEND_INDEX[b]}`
 
@@ -49,6 +50,8 @@ function planFor (backend, pyVersion) {
   const other = backend === 'cpu' ? 'ipex' : 'cpu'
   return envMod.buildEnvPlan({
     id, root, manifest: {}, backend, recommendedBackend: other,
+    // 场景钉在 Windows：换后端的重路由语义与判据表都是 Windows 的。
+    platform: 'win32',
   })
 }
 
@@ -96,7 +99,7 @@ test('⭐⭐⭐ 人选版本压过目录声明：CUDA 不再拿目录声明预�
   const { root, id } = engineWith('3.13')
   const p = envMod.buildEnvPlan({
     id, root, manifest: {}, backend: 'cuda', recommendedBackend: 'cpu',
-    pythonVersion: '3.8',
+    pythonVersion: '3.8', platform: 'win32',
   })
   assert.strictEqual(p.ok, true, p.errorZh || p.error)
   const argv = [
