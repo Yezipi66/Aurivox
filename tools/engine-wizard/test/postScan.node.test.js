@@ -66,3 +66,20 @@ test('两个脚本的相同建议去重；没有脚本或没有可认的行时�
   const nothing = mkEngine({ 'install.sh': 'pip install -r requirements.txt\n' })
   assert.deepStrictEqual(scanDeclaredPostActions(nothing), { extract: [], mkdir: [] })
 })
+
+test('目标写成命令替换或表达式（如现场取 python 前缀）时整条跳过，不出残缺建议', () => {
+  const dir = mkEngine({
+    'install.ps1': [
+      'Invoke-Download -Uri $NLTKURL -OutFile "nltk_data.zip"',
+      'Invoke-Unzip "nltk_data.zip" (python -c "import sys; print(sys.prefix)").Trim()',
+      'Invoke-Unzip "G2PWModel.zip" "GPT_SoVITS/text"',
+    ].join('\n'),
+    'install.sh': [
+      'unzip -q -o nltk_data.zip -d "$PY_PREFIX"',
+      'mkdir -p GPT_SoVITS/pretrained_models/fast_langdetect',
+    ].join('\n'),
+  })
+  const out = scanDeclaredPostActions(dir)
+  assert.deepStrictEqual(out.extract, [{ archive: 'G2PWModel.zip', to: 'GPT_SoVITS/text' }])
+  assert.deepStrictEqual(out.mkdir, ['GPT_SoVITS/pretrained_models/fast_langdetect'])
+})

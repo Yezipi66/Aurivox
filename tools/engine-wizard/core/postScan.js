@@ -23,6 +23,8 @@ function cleanToken (s) {
 function safeSuggestionPath (value) {
   const raw = cleanToken(value).replace(/\\/g, '/')
   if (!raw || /\$/.test(raw) || /^[A-Za-z]:/.test(raw) || raw.startsWith('/')) return null
+  // 命令替换或表达式形态的 token（如现场取 python 前缀、反引号、分号）不是字面路径，一律跳过。
+  if (/[()`;]/.test(raw)) return null
   const parts = raw.split('/').filter((p) => p && p !== '.')
   if (parts.some((p) => p === '..')) return null
   return parts.join('/')
