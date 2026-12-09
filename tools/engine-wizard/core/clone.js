@@ -342,6 +342,36 @@ function killProcessTree (child, platform) {
   try { process.kill(-child.pid, 'SIGKILL') } catch (e) { /* 没有那个组 */ }
 }
 
+// 子模块自动补齐：上游仓库带 .gitmodules 时，git clone 本身不会拉子模块内容，
+//   缺了它引擎直接不可用（入口代码 import 的是子模块里的包）。检测到就自动
+//   git submodule update --init，不需要使用者声明或确认；失败如实报错，
+//   目录不删（里面的主仓库与已装环境都是能复用的）。
+function hasSubmodules (dir) {
+  return fs.existsSync(path.join(dir, '.gitmodules'))
+}
+
+function initSubmodules (dir, opts = {}) {
+  // 测试注入点：不真跑 git（要联网、要写盘）
+  const runSync = typeof opts.spawnSync === 'function' ? opts.spawnSync : spawnSync
+  let r
+  try {
+    r = runSync('git', ['submodule', 'update', '--init'], {
+      cwd: dir,
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: opts.timeoutMs || 30 * 60 * 1000,
+    })
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) }
+  }
+  const out = [r.stdout, r.stderr].filter(Boolean).join('\n').trim()
+  if (r.status !== 0) {
+    return { ok: false, error: out || `git submodule update --init exited ${r.status}` }
+  }
+  return { ok: true, output: out }
+}
+
 /**
  * 执行克隆（异步，支持取消）。
  * 取消时：杀进程树（Windows 用 taskkill /T，其他平台杀进程组），
@@ -349,17 +379,18 @@ function killProcessTree (child, platform) {
  *   下次卡在目录非空），然后返回 CLONE_CANCELLED。
  * 凭据管理器弹框杀不掉时：5 秒安全网后如实报 CLONE_CANCEL_FAILED。
  *
- * @param {object} input - 同 buildClonePlan，另加 signal（AbortSignal）
- *   与 spawn（可注入的 spawn，测试用，不真跑 git）
+ * @param {object} input - 同 buildClonePlan，另加 signal（AbortSignal）、
+ *   spawn 与 spawnSync（可注入的，测试用，不真跑 git）
  * @returns {Promise<object>}
  */
 async function runClone (input = {}) {
   const plan = buildClonePlan(input)
   if (!plan.ok || !plan.execute) return plan
 
-  // 复用时不跑 git，也不写盘。
+  // 复用时不跑 git，也不写盘。唯一的例外是子模块：目录可能是上次手动克隆的，
+  //   子模块还空着，引擎一样用不了，有 .gitmodules 就补一次 init，仍不重新克隆。
   if (plan.state === 'reused') {
-    return {
+    const reuse = {
       ...plan,
       ok: true,
       reused: true,
@@ -368,6 +399,24 @@ async function runClone (input = {}) {
       noteZh: '引擎目录已存在，直接复用了。'
         + '既没有下载，也没有删除任何东西。',
     }
+    if (hasSubmodules(plan.dir)) {
+      const sub = initSubmodules(plan.dir,
+        { spawnSync: input.spawnSync, timeoutMs: input.submoduleTimeoutMs })
+      reuse.submodules = sub
+      if (!sub.ok) {
+        return {
+          ...plan, ok: false, code: 'SUBMODULE_FAILED', submodules: sub,
+          error: 'The engine directory was reused, but initializing its git submodules failed:\n'
+            + (sub.error || ''),
+          errorZh: '引擎目录已复用，但补齐 git 子模块失败：\n' + (sub.error || ''),
+          note: 'Nothing was deleted; fix the cause (e.g. network) and retry.',
+          noteZh: '没有删除任何东西；排掉原因（比如网络）再试一次。',
+        }
+      }
+      reuse.note += ' Git submodules declared by .gitmodules were initialized.'
+      reuse.noteZh += ' 仓库声明的 git 子模块已自动补齐（git submodule update --init）。'
+    }
+    return reuse
   }
 
   const root = input.root || projectRoot()
@@ -504,9 +553,31 @@ async function runClone (input = {}) {
         return
       }
       // 只报「git 说成功了」，不报「克隆好了」：这台引擎能不能用，要等自检的深层校验
-      // 真起一次解释器、import 名片点名的模块之后才下结论。
+      //   真起一次解释器、import 名片点名的模块之后才下结论。
+      // 子模块是例外：仓库声明了 .gitmodules 就当场补齐，缺了它引擎起不来，
+      //   等不到自检那一步。失败不删目录，如实报错。
+      let submodules = null
+      if (hasSubmodules(targetDir)) {
+        const sub = initSubmodules(targetDir,
+          { spawnSync: input.spawnSync, timeoutMs: input.submoduleTimeoutMs })
+        if (!sub.ok) {
+          safeResolve({
+            ...plan, ok: false, code: 'SUBMODULE_FAILED', submodules: sub,
+            error: 'git clone succeeded, but initializing the git submodules failed:\n'
+              + (sub.error || ''),
+            errorZh: '克隆本身成功了，但补齐 git 子模块失败：\n' + (sub.error || ''),
+            note: 'The cloned files are kept; fix the cause (e.g. network) and retry, or run '
+              + `"git submodule update --init" inside engines/${String(input.id)}/.`,
+            noteZh: '克隆下来的文件保留；排掉原因（比如网络）重试，'
+              + `或在 engines/${String(input.id)}/ 里手动跑 git submodule update --init。`,
+          })
+          return
+        }
+        submodules = sub
+      }
       safeResolve({
         ...plan, ok: true, gitStatus: code,
+        submodules,
         note: 'git exited 0. That only means the files are in place — '
           + 'whether this engine actually works awaits the checks that come next.',
         noteZh: 'git 退出码 0。这只说明文件到位了，'

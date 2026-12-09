@@ -564,3 +564,117 @@ test('杀不掉进程：安全网兜底 resolve，不假装成功', async () => 
     '进程没杀掉，不能声称已取消成功')
   assert.ok(r.ok === false, '必须报失败，不能假装成功')
 })
+
+// 子模块自动补齐：上游仓库声明了 .gitmodules 时，克隆成功后自动
+// git submodule update --init（git clone 本身不拉子模块内容，缺了它引擎直接不可用）。
+// spawnSync 可注入，不真跑 git。
+
+function subSpawn (targetDir, withModules) {
+  return () => {
+    fs.mkdirSync(targetDir, { recursive: true })
+    if (withModules) {
+      fs.writeFileSync(path.join(targetDir, '.gitmodules'),
+        '[submodule "m"]\n\tpath = m\n\turl = https://example.com/m.git\n')
+    }
+    const child = fakeSpawn()
+    child.kill = () => {}
+    queueMicrotask(() => child.emit('close', 0))
+    return child
+  }
+}
+
+test('克隆成功且仓库带 .gitmodules ⇒ 自动补齐子模块，结果带 submodules', async () => {
+  const { root } = mkdtempRoot()
+  const targetDir = path.join(root, 'engines', 'submod')
+  const calls = []
+  const r = await runClone({
+    id: 'submod',
+    cloneUrl: 'https://github.com/a/b.git',
+    execute: true,
+    root,
+    spawn: subSpawn(targetDir, true),
+    spawnSync: (cmd, args, opts) => {
+      calls.push({ cmd, args, cwd: opts && opts.cwd })
+      return { status: 0, stdout: '', stderr: '' }
+    },
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  assert.ok(r.submodules && r.submodules.ok, '结果里要有子模块补齐记录')
+  assert.strictEqual(calls.length, 1)
+  assert.deepStrictEqual(calls[0].args, ['submodule', 'update', '--init'])
+  assert.strictEqual(calls[0].cwd, targetDir, '子模块要在克隆目标目录里补')
+})
+
+test('子模块补齐失败 ⇒ SUBMODULE_FAILED，克隆产物保留不删', async () => {
+  const { root } = mkdtempRoot()
+  const targetDir = path.join(root, 'engines', 'submodfail')
+  const r = await runClone({
+    id: 'submodfail',
+    cloneUrl: 'https://github.com/a/b.git',
+    execute: true,
+    root,
+    spawn: subSpawn(targetDir, true),
+    spawnSync: () => ({ status: 128, stdout: '', stderr: 'fatal: unable to access' }),
+  })
+  assert.strictEqual(r.ok, false)
+  assert.strictEqual(r.code, 'SUBMODULE_FAILED')
+  assert.match(r.errorZh, /子模块/)
+  assert.ok(fs.existsSync(targetDir), '克隆下来的文件不许删')
+  assert.ok(fs.existsSync(path.join(targetDir, '.gitmodules')))
+})
+
+test('目录复用且带 .gitmodules ⇒ 复用也补一次子模块，不重新克隆', async () => {
+  const { root } = mkdtempRoot()
+  const dir = path.join(root, 'engines', 'submodreuse')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, '.gitmodules'),
+    '[submodule "m"]\n\tpath = m\n\turl = https://example.com/m.git\n')
+  fs.writeFileSync(path.join(dir, 'README.md'), 'x')
+  const calls = []
+  const r = await runClone({
+    id: 'submodreuse',
+    cloneUrl: 'https://github.com/a/b.git',
+    execute: true,
+    root,
+    spawnSync: (cmd, args) => { calls.push(args); return { status: 0, stdout: '', stderr: '' } },
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  assert.strictEqual(r.reused, true)
+  assert.strictEqual(calls.length, 1, '复用不跑 clone，但子模块要补')
+  assert.deepStrictEqual(calls[0], ['submodule', 'update', '--init'])
+})
+
+test('复用时子模块补齐失败 ⇒ SUBMODULE_FAILED，报错说明没删东西', async () => {
+  const { root } = mkdtempRoot()
+  const dir = path.join(root, 'engines', 'submodreusefail')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, '.gitmodules'), '[submodule "m"]\n\turl = https://x.git\n')
+  fs.writeFileSync(path.join(dir, 'keep.txt'), 'x')
+  const r = await runClone({
+    id: 'submodreusefail',
+    cloneUrl: 'https://github.com/a/b.git',
+    execute: true,
+    root,
+    spawnSync: () => ({ status: 1, stdout: '', stderr: 'error: pathspec' }),
+  })
+  assert.strictEqual(r.ok, false)
+  assert.strictEqual(r.code, 'SUBMODULE_FAILED')
+  assert.ok(fs.existsSync(path.join(dir, 'keep.txt')), '复用分支不许删目录')
+})
+
+test('仓库没有 .gitmodules ⇒ 不碰子模块', async () => {
+  const { root } = mkdtempRoot()
+  const targetDir = path.join(root, 'engines', 'nosubmod')
+  const calls = []
+  const r = await runClone({
+    id: 'nosubmod',
+    cloneUrl: 'https://github.com/a/b.git',
+    execute: true,
+    root,
+    spawn: subSpawn(targetDir, false),
+    spawnSync: (cmd, args) => { calls.push(args); return { status: 0, stdout: '', stderr: '' } },
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  assert.strictEqual(calls.length, 0)
+  assert.strictEqual(r.submodules, null, '没声明就没这项，结果里给 null 不给 undefined')
+})
