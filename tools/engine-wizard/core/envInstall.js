@@ -897,6 +897,66 @@ function runOne (step, root, timeoutMs, argvOverride, onLine, envOverride, cance
   })
 }
 
+// pkg_resources 兜底：uv 新版 setuptools（81 起）不再自带 pkg_resources，而不少引擎的
+//   依赖在 import 阶段就要用它（HyperPyYAML 反射类路径一类）。口径与 torchcodec 相同：
+//   装完立刻在引擎自己的环境里真导入一次；缺了就定向降级补装 setuptools<81：
+//   只动这一个包，不卸载、不重装环境、不强制。
+const PKG_RESOURCES_SPEC = 'setuptools<81'
+
+/**
+ * 装完后在引擎自己的环境里验证 pkg_resources，缺了就定向补装一次。
+ * 返回 { checked, fixed, ok, probe, error? }：checked=false 表示平台探不动这个环境
+ *   （解释器起不来一类），此时不下结论也不补装。
+ */
+async function ensurePkgResources (root, id, opts = {}) {
+  const runStep = typeof opts.runStep === 'function' ? opts.runStep : runOne
+  const probeImport = typeof opts.probeImport === 'function'
+    ? opts.probeImport : probeImportInEngineVenv
+  const resolveUvFn = typeof opts.resolveUv === 'function' ? opts.resolveUv : resolveUv
+  const first = probeImport(root, id, 'pkg_resources', opts.timeoutMs)
+  // 探得动才兜：环境起不来（ENGINE_VENV_UNUSABLE / NO_ENGINE_PYTHON）是另一类问题，
+  //   拿降级安装去盖它只会把真正的报错埋掉。
+  if (first.ok || first.code !== 'MODULE_NOT_FOUND') {
+    return { checked: first.ok, fixed: false, ok: first.ok, probe: first }
+  }
+  if (typeof opts.onLine === 'function') {
+    try {
+      opts.onLine('引擎环境缺 pkg_resources（新版 setuptools 已不再自带），'
+        + '定向补装 ' + PKG_RESOURCES_SPEC + '。', false)
+    } catch (e) { /* 回调抛错不打断安装 */ }
+  }
+  let argv = withTargetPython(['uv', 'pip', 'install', PKG_RESOURCES_SPEC],
+    engineVenvPythonAbs(root, id))
+  if (/^uv$/i.test(argv[0])) {
+    const uv = resolveUvFn(projectRoot()) || resolveUvFn(root)
+    if (!uv || !uv.ok) {
+      return { checked: true, fixed: false, ok: false, probe: first,
+        error: (uv && uv.why) || 'uv was not found.' }
+    }
+    argv = [...uv.argv, ...argv.slice(1)]
+  }
+  const step = { kind: 'env', cwd: path.join('engines', id), absCwd: path.join(root, 'engines', id) }
+  const r = await runStep(step, root, opts.timeoutMs, argv, opts.onLine, undefined,
+    { signal: opts.signal })
+  if (opts.stepsRun) {
+    opts.stepsRun.push({
+      n: opts.of || 1, of: opts.of || 1, argv, argvKey: argv.join(' '),
+      ok: r.ok, status: r.status, code: r.ok ? 'PKG_RESOURCES_FALLBACK' : r.code,
+      output: r.ok ? String(r.stdout || '').slice(-2000)
+        : String(r.stderr || r.stdout || '(no output)'),
+      doneAt: r.ok ? new Date().toISOString() : null,
+      pkgResources: true,
+    })
+  }
+  if (!r.ok) {
+    return { checked: true, fixed: true, ok: false, probe: first,
+      error: String(r.stderr || r.stdout || '(no output)').trim().slice(0, 800) }
+  }
+  const after = probeImport(root, id, 'pkg_resources', opts.timeoutMs)
+  return { checked: true, fixed: true, ok: after.ok, probe: first, after,
+    error: after.ok ? undefined : (after.detail || 'pkg_resources still cannot be imported') }
+}
+
 /**
  * 按计划逐条执行安装步骤，装完再做一次 import 自检。
  *
@@ -1244,6 +1304,10 @@ async function runEnv (input = {}) {
     }
   }
 
+  // 核心依赖自检在 pkg_resources 兜底之前：自检判「环境不可用 / 根本没装进引擎环境」
+  //   时那是更根本的问题，不该被 pkg_resources 的报错盖掉；自检过了解释器才确定
+  //   可用，pkg_resources 的探测结果也可信。平台没参与建环境的路线（conda，
+  //   checked:false）不兜。
   const v = verifyEngineEnvImports(root, String(input.id || ''),
     steps, plan.alternative, { probe: probe || undefined,
       specs: plan.specs,
@@ -1282,6 +1346,42 @@ async function runEnv (input = {}) {
         + '只补装缺的部分。',
     }
   }
+
+  // pkg_resources 兜底：它不是上游声明出来的依赖，是平台自己的保证：
+  //   装完就验，缺了补装，补完再验。只在自检真正验过且通过时做。
+  let pkgRes = null
+  if (v.checked && v.missing.length === 0) {
+    pkgRes = await ensurePkgResources(root, String(input.id || ''), {
+      runStep, timeoutMs, signal, onLine: input.onLine, stepsRun,
+      of: steps.length + 1,
+      probeImport: typeof input.probePkgResources === 'function'
+        ? input.probePkgResources : undefined,
+      resolveUv: typeof input.resolveUv === 'function' ? input.resolveUv : undefined,
+    })
+    if (pkgRes.checked && !pkgRes.ok) {
+      return {
+        ...plan, ok: false, code: 'PKG_RESOURCES_FALLBACK_FAILED',
+        envCheck: v,
+        stepsRun, failedAt: null,
+        error: 'pkg_resources is still missing after the targeted fallback install '
+          + `(${PKG_RESOURCES_SPEC}). Engine code that imports it at load time `
+          + '(e.g. HyperPyYAML resolving class paths) will fail.\n'
+          + (pkgRes.error || ''),
+        errorZh: '定向补装 setuptools<81 之后，pkg_resources 在该引擎环境里仍不可导入。\n'
+          + '加载阶段就要 import 它的引擎（HyperPyYAML 反射类路径一类）会因此起不来。\n'
+          + (pkgRes.error || ''),
+        note: 'The environment install itself succeeded; only the pkg_resources fallback failed.',
+        noteZh: '环境安装本身已成功，失败的只是 pkg_resources 兜底这一条。',
+      }
+    }
+  }
+  const pkgResNote = pkgRes && pkgRes.fixed && pkgRes.ok
+    ? {
+        en: ` The platform installed ${PKG_RESOURCES_SPEC} as a targeted fallback because `
+          + 'pkg_resources was missing in this engine environment.',
+        zh: `该引擎环境里缺 pkg_resources，平台已定向补装 ${PKG_RESOURCES_SPEC}。`,
+      }
+    : null
 
   markPartialVenv(root, String(input.id || ''), null)
 
@@ -1335,6 +1435,7 @@ async function runEnv (input = {}) {
       ? `Completed ${steps.length} step(s). Every command exited 0, and `
         + `${v.mods.join(', ')} imports in this engine's own environment. `
         + backendNoteEn(backendCheck)
+        + (pkgResNote ? pkgResNote.en : '')
         + 'Whether the engine can actually start still needs the checks that come next.'
       : `Completed ${steps.length} step(s), but this step is not verified. ${why.note} `
         + 'The verdict comes in step 5: whether it can synthesize audio.',
@@ -1342,6 +1443,7 @@ async function runEnv (input = {}) {
       ? `已完成 ${steps.length} 个步骤。所有命令退出码均为 0，`
         + `且 ${v.mods.join('、')} 在该引擎自己的环境里可以 import。`
         + backendNoteZh(backendCheck)
+        + (pkgResNote ? pkgResNote.zh : '')
         + '该引擎能否真正启动仍需后续校验。'
       : `已完成 ${steps.length} 个步骤，但这一步没有验证过。${why.noteZh}`
         + '真正的判据在第 5 步：能不能合成出音频。',
@@ -1356,6 +1458,7 @@ module.exports = {
   explainInstallFailure,
   mergeVersionOptions,
   verifyEngineEnvImports,
+  ensurePkgResources,
   probeImportInEngineVenv,
   probeTorchBackend,
   torchBackendOf,
