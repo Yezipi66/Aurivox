@@ -85,6 +85,13 @@ const container = dom.window.document.getElementById('root')
 const root = ReactDOMClient.createRoot(container)
 const settle = () => new Promise((r) => setTimeout(r, 30))
 
+// React 18 的提交与 effect 都走调度器宏任务，固定墙钟的 settle 与它存在顺序竞速：
+// 事件循环在计时器到期前停顿一次，断言就落在提交之前，全量并行时表现为偶发失败。
+// act 在返回前把这些工作全部收尾，交互与断言之间不再有竞速窗口。
+// IS_REACT_ACT_ENVIRONMENT 是 act 生效的开关。
+global.IS_REACT_ACT_ENVIRONMENT = true
+const act = React.act
+
 // python 形态的名片：没有 argv，走 call.module / class / method。
 // 全局播种只在这种形态下有意义，所以用它验那一支。
 const pyManifest = () => ({
@@ -116,9 +123,11 @@ const cliManifest = (weights) => ({
 let mountSeq = 0
 async function show (manifest) {
   mountSeq += 1
-  root.render(React.createElement(OptionalCapabilities, {
-    key: 'm' + mountSeq, manifest, onChange: () => {},
-  }))
+  await act(async () => {
+    root.render(React.createElement(OptionalCapabilities, {
+      key: 'm' + mountSeq, manifest, onChange: () => {},
+    }))
+  })
   await settle()
 }
 
@@ -136,16 +145,18 @@ const clickIn = async (re, scope) => {
   const btn = [...(scope || container).querySelectorAll('button')]
     .find((b) => re.test(b.textContent.trim()))
   assert.ok(btn, '找不到按钮：' + re)
-  btn.click()
+  await act(async () => { btn.click() })
   await settle()
 }
 
 const mount = async (key, manifest, holder) => {
-  root.render(React.createElement(OptionalCapabilities, {
-    key,
-    manifest,
-    onChange: (arg) => { holder.m = typeof arg === 'function' ? arg(holder.m) : arg },
-  }))
+  await act(async () => {
+    root.render(React.createElement(OptionalCapabilities, {
+      key,
+      manifest,
+      onChange: (arg) => { holder.m = typeof arg === 'function' ? arg(holder.m) : arg },
+    }))
+  })
   await settle()
 }
 
@@ -249,17 +260,19 @@ test('输出格式与权重位都常驻显示，区尾不再有「添加」按�
 
 test('空格等于没填：辅助音频的开关名只敲空格，名片里不留键', async () => {
   const holder = { m: cliManifest([]) }
-  root.render(React.createElement(OptionalCapabilities, {
-    key: 'blank-flag',
-    manifest: holder.m,
-    onChange: (arg) => { holder.m = typeof arg === 'function' ? arg(holder.m) : arg },
-  }))
+  await act(async () => {
+    root.render(React.createElement(OptionalCapabilities, {
+      key: 'blank-flag',
+      manifest: holder.m,
+      onChange: (arg) => { holder.m = typeof arg === 'function' ? arg(holder.m) : arg },
+    }))
+  })
   await settle()
 
   const audio = [...container.querySelectorAll('input')]
     .find((i) => i.placeholder === '--emotion-audio')
   assert.ok(audio, '辅助参考音频那一格要在')
-  Simulate.change(audio, { target: { value: '  ' } })
+  await act(async () => { Simulate.change(audio, { target: { value: '  ' } }) })
   await settle()
   assert.ok(!holder.m.call.args || !holder.m.call.args.audio_ref,
     '只敲空格不算声明辅助参考音频')
@@ -276,14 +289,16 @@ test('没声明的格弱化显示：空着的参考文本带 wz-unset', async ()
 // seed 那一格：与参考文本平分第一行，只留一个输入框（填开关名＝引擎自己收）。
 // 留空在别的格是「不声明」，在这一格不行：名片缺 call.seed 会被存盘与启动拒掉，
 // 所以留空落盘是显式的 "none"。
-function seedHarness (initial, sink) {
+async function seedHarness (initial, sink) {
   function Harness () {
     const [m, setM] = React.useState(initial)
     sink.m = m
     return React.createElement(OptionalCapabilities, { manifest: m, onChange: setM })
   }
   mountSeq += 1
-  root.render(React.createElement(Harness, { key: 'seed' + mountSeq }))
+  await act(async () => {
+    root.render(React.createElement(Harness, { key: 'seed' + mountSeq }))
+  })
 }
 
 // seed 那一格：标签文字就是 seed，按标签找，不靠位置猜。
@@ -296,13 +311,13 @@ const seedInput = () => seedField().querySelector('input')
 const typeSeed = async (value) => {
   const el = seedInput()
   el.value = value
-  Simulate.change(el, { target: el })
+  await act(async () => { Simulate.change(el, { target: el }) })
   await settle()
 }
 
 test('seed 与参考文本平分第一行，排在参考文本之后', async () => {
   const sink = {}
-  seedHarness(cliManifest([]), sink)
+  await seedHarness(cliManifest([]), sink)
   await settle()
   const row = seedField().parentElement
   assert.ok(/Reference text|参考文本/.test(row.textContent), 'seed 与参考文本同一行')
@@ -315,7 +330,7 @@ test('seed 与参考文本平分第一行，排在参考文本之后', async () 
 
 test('填开关名 ⇒ 写 {arg:键} 并补出 call.args；留空 ⇒ 显式 "none" 且那条 args 收走', async () => {
   const sink = {}
-  seedHarness(cliManifest([]), sink)
+  await seedHarness(cliManifest([]), sink)
   await settle()
   assert.equal(seedInput().value, '', '没声明时输入框是空的')
 
@@ -337,7 +352,7 @@ test('名片缺 seed 时自动补「不可复现」；已声明的不被覆盖',
   const missing = cliManifest([])
   delete missing.call.seed
   const a = {}
-  seedHarness(missing, a)
+  await seedHarness(missing, a)
   await settle()
   assert.strictEqual(a.m.call.seed, 'none')
 
@@ -345,7 +360,7 @@ test('名片缺 seed 时自动补「不可复现」；已声明的不被覆盖',
   declared.call.seed = { arg: 'seed' }
   declared.call.args = { seed: { flag: '--seed', style: 'value' } }
   const b = {}
-  seedHarness(declared, b)
+  await seedHarness(declared, b)
   await settle()
   assert.deepStrictEqual(b.m.call.seed, { arg: 'seed' }, '原样保留')
   assert.equal(seedInput().value, '--seed', '回显已有声明')
@@ -353,7 +368,7 @@ test('名片缺 seed 时自动补「不可复现」；已声明的不被覆盖',
 
 test('python 形态：填参数名只写 call.seed，不建 args 表', async () => {
   const sink = {}
-  seedHarness(pyManifest(), sink)
+  await seedHarness(pyManifest(), sink)
   await settle()
   await typeSeed('seed')
   assert.deepStrictEqual(sink.m.call.seed, { arg: 'seed' })
