@@ -74,24 +74,30 @@ test('同一台引擎在跑时再起 ⇒ MEASURE_RUNNING，不起第二个', asy
   ctl.resolve({ ok: true })
 })
 
-test('整体超时：到点 abort 并记 MEASURE_TIMEOUT；迟到的结果不改任务', async () => {
+test('不再设整体墙钟：任务一直跑到 measure 自己返回，取消端点负责中止', async () => {
   const ctl = controllableRun()
   const id = freshId()
-  J.startMeasureJob(id, { text: 'hi' }, { run: ctl.run, timeoutMs: 20 })
+  J.startMeasureJob(id, { text: 'hi' }, { run: ctl.run })
   await tick()
-  await new Promise((r) => setTimeout(r, 40))
+  await new Promise((r) => setTimeout(r, 60))
   const j = J.getMeasureJob(id)
-  assert.equal(j.state, 'failed')
-  assert.equal(j.code, 'MEASURE_TIMEOUT')
-  assert.equal(ctl.opts.signal.aborted, true, '超时要真的中止试跑（收掉引擎进程）')
+  assert.equal(j.state, 'running', '没有人来掐表；失败判据在 measure 里（真卡死）')
+  assert.equal(j.timeout_ms, null)
+  const c = J.cancelMeasureJob(id)
+  assert.equal(c.cancelled, true)
+  assert.equal(ctl.opts.signal.aborted, true, '取消要真的中止试跑（收掉引擎进程）')
   ctl.resolve({ ok: true })
   await tick(); await tick()
-  assert.equal(J.getMeasureJob(id).code, 'MEASURE_TIMEOUT')
+  assert.equal(J.getMeasureJob(id).code, 'MEASURE_CANCELLED', '取消之后迟到的结果不改任务')
 })
 
-test('默认整体超时不短于等就绪 + 单段合成两段预算之和', () => {
+test('旧的 OVERALL_TIMEOUT_MS 保留导出（兼容老调用方），但快照里不再有墙钟预算', async () => {
   const { BUDGET } = require('../core/measure')
-  assert.ok(J.OVERALL_TIMEOUT_MS > BUDGET.readyMs + BUDGET.synthMs)
+  assert.ok(J.OVERALL_TIMEOUT_MS > BUDGET.readyMs + BUDGET.synthMs, '数值本身不变')
+  const id = freshId()
+  J.startMeasureJob(id, { text: 'hi' }, { run: async () => ({ ok: true }) })
+  await tick(); await tick()
+  assert.equal(J.getMeasureJob(id).timeout_ms, null)
 })
 
 test('取消：abort 并记 MEASURE_CANCELLED；没有在跑的 ⇒ cancelled:false', async () => {

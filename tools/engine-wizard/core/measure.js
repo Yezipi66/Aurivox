@@ -39,8 +39,25 @@ const MARGIN = Object.freeze({
   roundMs: 10000,
 })
 
-// 默认预算：等就绪、等一段合成各最多多久。量的是真实冷启动，不能被名片里的估计值卡住。
+// 默认预算（已退役）：等就绪、等一段合成原按墙钟算，核显机器首启慢是常态，加载慢
+//   不等于卡死。两项都改为「真卡死」判定：超过 STALL_MS 没有任何新日志才判失败。
+//   数值保留给需要估算展示的调用方，不再是失败判据。
 const BUDGET = Object.freeze({ readyMs: 15 * 60 * 1000, synthMs: 15 * 60 * 1000 })
+// 真卡死判定窗口：这么久 log/err 都没有新动静才判失败。
+const STALL_MS = 10 * 60 * 1000
+
+// 引擎日志有没有新动静：两个日志文件（<id>.log / <id>.err.log）的 size+mtime 拼成指纹。
+//   读不到（还没落盘）按空串算，当作「没动静」。
+function logStamp (logDir, id) {
+  const parts = []
+  for (const suffix of ['.log', '.err.log']) {
+    try {
+      const st = fs.statSync(path.join(logDir, `${id}${suffix}`))
+      parts.push(`${st.size}:${st.mtimeMs}`)
+    } catch { parts.push('') }
+  }
+  return parts.join('|')
+}
 
 function roundUp (ms, step) {
   return Math.ceil(ms / step) * step
@@ -268,9 +285,14 @@ async function measureEngine (id, opts = {}) {
   }
   if (!plan.launchable) return { ok: false, stage: 'plan', error: plan.reason }
 
-  const readyBudgetMs = opts.readyBudgetMs || BUDGET.readyMs
-  const synthBudgetMs = opts.synthBudgetMs || BUDGET.synthMs
+  // 墙钟预算退役：失败改由真卡死判定（STALL_MS 内无任何新日志）。这两个 opts 保留
+  //   接收但不再当失败判据，老调用方传了也不改变行为。
+  const stallMs = opts.stallMs || STALL_MS
   const text = textOfLength(request.text, profile.max_chars)
+  // 名片声明的文本前缀与运行时同口径：试运行直连 /tts（http 引擎不经 payload 组装，
+  //   宿主引擎会自己再拼，已带前缀不会重复），在这里补上。
+  const prefix = profile && profile.text_prefix ? String(profile.text_prefix) : ''
+  const engineText = prefix && text && !text.startsWith(prefix) ? prefix + text : text
 
   const stdio = plan.transport === 'stdio'
   const out = { ok: false, id, base_url: plan.base_url, transport: stdio ? 'stdio' : 'http',
@@ -286,9 +308,13 @@ async function measureEngine (id, opts = {}) {
     if (child && typeof child.on === 'function') child.on('exit', (code) => { exited = code })
 
     // ---- 1. 冷启动到就绪 ----
+    // 不按墙钟一刀切：失败只有三条：进程退出、宿主自己报加载失败、
+    //   真卡死（stallMs 内 log/err 都没有新动静）。日志还在动就一直等。
     const errLog = path.join(logDir, `${id}.err.log`)
     let ready = false
-    while (now() - t0 < readyBudgetMs) {
+    let stamp = logStamp(logDir, id)
+    let lastProgressAt = t0
+    for (;;) {
       if (aborted()) return cancelled('ready')
       const r = stdio
         ? await probeStdio(child && child.stdioTransport, plan.ready_endpoint, 2000)
@@ -306,24 +332,62 @@ async function measureEngine (id, opts = {}) {
           error: `引擎进程启动后退出了（code=${exited}）`,
           detail: tail || null, log_tail: tail || null }, tail)
       }
+      const cur = logStamp(logDir, id)
+      if (cur && cur !== stamp) { stamp = cur; lastProgressAt = now() }
+      if (now() - lastProgressAt > stallMs) {
+        const tail = tailOfLog(errLog)
+        return withDiag({ ...out, stage: 'ready',
+          error: `引擎启动后 ${Math.round(stallMs / 60000)} 分钟没有任何新日志，判定为卡死`,
+          detail: tail || null, log_tail: tail || null }, tail)
+      }
       await sleep(opts.pollMs === undefined ? 1000 : opts.pollMs)
     }
     if (aborted()) return cancelled('ready')
     out.readyMs = now() - t0
-    if (!ready) {
-      const tail = tailOfLog(errLog)
-      return withDiag({ ...out, stage: 'ready', error: `等了 ${readyBudgetMs}ms 仍未就绪`,
-        detail: tail || null, log_tail: tail || null }, tail)
-    }
 
     // ---- 2. 合成一段 max_chars 那么长的 ----
+    // 同样不按墙钟一刀切：首段可能带着上游自己的首次初始化（wetext 拉规则一类）。
+    //   推进判据是日志与进程：有新日志就继续等；卡死（stallMs 无新日志）或进程退出
+    //   才中止请求。用户取消（opts.signal）照旧当场中止。
+    if (aborted()) return cancelled('synth')
     onStage('synth')
     const t1 = now()
+    const synthAbort = new AbortController()
+    let synthAbortReason = null
+    let synthStamp = logStamp(logDir, id)
+    let synthLastProgressAt = now()
+    const onUserAbort = () => synthAbort.abort()
+    if (signal) {
+      if (signal.aborted) synthAbort.abort()
+      else signal.addEventListener('abort', onUserAbort, { once: true })
+    }
+    const watcher = setInterval(() => {
+      const cur = logStamp(logDir, id)
+      if (cur && cur !== synthStamp) { synthStamp = cur; synthLastProgressAt = now(); return }
+      if (exited !== null) {
+        synthAbortReason = `引擎进程已退出（code=${exited}）`
+        synthAbort.abort()
+        return
+      }
+      if (now() - synthLastProgressAt > stallMs) {
+        synthAbortReason = `合成开始后 ${Math.round(stallMs / 60000)} 分钟没有任何新日志，判定为卡死`
+        synthAbort.abort()
+      }
+    }, opts.stallPollMs === undefined ? 5000 : opts.stallPollMs)
+    // socket 层兜底超时给到卡死窗口的 2 倍：正常路径由卡死监视器先动手，
+    //   这层只防「请求挂住且监视器失灵」。
     const r = stdio
-      ? await postPipe(child && child.stdioTransport, { ...request, text }, synthBudgetMs, signal)
-      : await post(plan.base_url + '/tts', { ...request, text }, synthBudgetMs, signal)
+      ? await postPipe(child && child.stdioTransport, { ...request, text: engineText }, stallMs * 2, synthAbort.signal)
+      : await post(plan.base_url + '/tts', { ...request, text: engineText }, stallMs * 2, synthAbort.signal)
+    clearInterval(watcher)
+    if (signal) signal.removeEventListener('abort', onUserAbort)
     if (aborted()) return cancelled('synth')
     out.synthMs = now() - t1
+    if (synthAbortReason) {
+      const tail = tailOfLog(errLog)
+      return withDiag({ ...out, stage: 'synth', error: synthAbortReason,
+        detail: tail || null, log_tail: tail || null }, tail)
+    }
     if (r.status !== 200) {
       // 宿主把子进程的 stderr 放在 detail 里：原文照给，只补一句为什么、怎么办。
       const msg = readableBody(r.body) || r.error || ''

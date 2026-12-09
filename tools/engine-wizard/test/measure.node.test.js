@@ -107,6 +107,18 @@ test('measureEngine：量出就绪与单段耗时，文本凑到 max_chars，结
   assert.deepEqual(stages, ['starting', 'synth'])
 })
 
+test('measureEngine：名片声明了 text_prefix，发出去的文本带上前缀（与运行时同口径）', async () => {
+  const f = fakeDeps({ readyAfterMs: 1000, synthMs: 500 })
+  f.deps.resolveProfile = (id) => ({
+    id, max_chars: 50, text_prefix: '<|endofprompt|>',
+    runtime: { ready_endpoint: '/health' },
+  })
+  const r = await M.measureEngine('x', { request: { text: 'Hello there.' },
+    deps: f.deps, pollMs: 0, rootDir: '/eng', writeRoot: '/w' })
+  assert.equal(r.ok, true, r.error)
+  assert.ok(f.posted[0].body.text.startsWith('<|endofprompt|>'), f.posted[0].body.text)
+})
+
 test('measureEngine：stdio 的引擎不要端口，探活与 /tts 都经子进程的管道发，与正式合成同一条路', async () => {
   let clock = 0
   const seen = { probes: [], posts: [] }
@@ -167,7 +179,8 @@ test('measureEngine：中止信号 ⇒ 不再等、断开请求、收掉进程�
   assert.equal(r.ok, false)
   assert.equal(r.cancelled, true)
   assert.equal(r.stage, 'synth')
-  assert.equal(f.posted[0].signal, ac.signal, '信号要交给合成请求，才断得开')
+  const sentSignal = f.posted[0].signal
+  assert.ok(sentSignal && sentSignal.aborted, '合成请求拿着会随用户取消一起断开的信号（经内部转发）')
   assert.equal(f.killed.n, 1)
 })
 

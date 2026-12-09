@@ -9,16 +9,17 @@
 //   starting  起进程、等就绪
 //   synth     合成中
 //   done      完成（本机超时已更新）
-//   failed    失败（含取消、整体超时）
+//   failed    失败（含取消、真卡死）
 //
-// 整体超时：服务端自己掐表，不靠前端。到点 abort ⇒ measure.js 停止等待、断开请求、收掉进程，
-//   任务当场记 failed（code MEASURE_TIMEOUT）。之后迟到的结果丢掉，不再改任务状态。
+// 整体墙钟超时已退役：measure.js 自己按「真卡死」判失败（长时间无新日志才中止），
+//   冷启动慢的引擎该等多久就等多久。任务结束只有三条路：量完 done、measure 报失败、
+//   用户取消（取消端点 abort）。之后迟到的结果丢掉，不再改任务状态。
 //
 // 任务只在内存里：向导进程重启 ⇒ 任务没了，界面看到「没有正在进行的试运行」，重跑即可。
 
 const { BUDGET, measureAndPersist } = require('./measure')
 
-// 整体超时 = 等就绪的预算 + 单段合成的预算 + 两分钟收尾（解析名片、起进程、收进程）。
+// 旧的整体墙钟预算，已退役：不再用于掐表。保留导出兼容老调用方与测试。
 const OVERALL_TIMEOUT_MS = BUDGET.readyMs + BUDGET.synthMs + 2 * 60 * 1000
 
 const jobs = new Map()
@@ -43,7 +44,7 @@ function snapshot (job, now) {
  * 起一个试运行任务。同一台引擎同时只许一个：两个进程抢同一个端口与同一份本机记录。
  * @param {string} id
  * @param {object} request   合成请求体
- * @param {object} [opts]  { run, timeoutMs, now }：run 默认 measureAndPersist，签名 (id, { request, onStage, signal })
+ * @param {object} [opts]  { run, now }：run 默认 measureAndPersist，签名 (id, { request, onStage, signal })
  * @returns {{ok:true, job:object}|{ok:false, code:string, error:string, job?:object}}
  */
 function startMeasureJob (id, request, opts = {}) {
@@ -56,10 +57,9 @@ function startMeasureJob (id, request, opts = {}) {
     return { ok: false, code: 'MEASURE_RUNNING', error: '这台引擎正在试运行，等它结束或先取消', job: snapshot(cur, now) }
   }
   const ac = new AbortController()
-  const timeoutMs = opts.timeoutMs || OVERALL_TIMEOUT_MS
   const job = {
     id: key, state: 'running', stage: 'starting', started_at: now(), finished_at: null,
-    timeout_ms: timeoutMs, code: null, result: null, ac, timer: null,
+    timeout_ms: null, code: null, result: null, ac, timer: null,
   }
   jobs.set(key, job)
 
@@ -73,13 +73,8 @@ function startMeasureJob (id, request, opts = {}) {
     job.finished_at = now()
   }
 
-  job.timer = setTimeout(() => {
-    finish('failed', { ok: false, error: `试运行超过 ${Math.round(timeoutMs / 1000)} 秒，平台已中止并收掉引擎进程` },
-      'MEASURE_TIMEOUT')
-    ac.abort()
-  }, timeoutMs)
-  if (typeof job.timer.unref === 'function') job.timer.unref()
-
+  // 不设整体墙钟定时器：失败判据在 measure 里（真卡死 / 进程退出 / 引擎报错），
+  //   用户取消走取消端点 abort。
   Promise.resolve()
     .then(() => run(key, {
       request,
