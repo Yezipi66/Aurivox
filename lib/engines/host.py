@@ -1583,6 +1583,11 @@ class Handler(BaseHTTPRequestHandler):
         # text 允许为空：vc 这类方法转换的是已有音频，不读文本。
         # （validate_request 已按方法判过要不要 text。）
         text = str(body.get("text") or "")
+        # 名片声明式文本前缀（call.text_prefix）：宿主在调用前拼到文本开头，客户端发裸
+        #   文本即可；已带前缀的文本不重复拼。前缀属于名片契约，不算引擎私有参数。
+        prefix = str(prof.get("text_prefix") or "")
+        if prefix and text and not text.startswith(prefix):
+            text = prefix + text
         ref = request_ref_audio(body)
         ref_text = body.get(REQUEST_REF_TEXT_KEY)
         ref_text = None if ref_text in (None, "") else str(ref_text)

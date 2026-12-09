@@ -211,6 +211,31 @@ export default function OptionalCapabilities ({ manifest, onChange }) {
           </div>
         </div>
 
+        {/* 文本前缀：引擎要求每次调用的文本带固定前缀（<|endofprompt|> 一类约定）时在
+            这里声明；平台在每次调用前把它拼到文本开头，客户端发裸文本即可。
+            留空＝不声明，名片里不写这一项。 */}
+        <div className={`field${call.text_prefix ? '' : ' wz-unset'}`}>
+          <label className="field-label"
+            title={t('Declare it when the engine expects the text to start with a fixed token (e.g. <|endofprompt|>). The platform prepends it to the text before each engine call; clients send plain text.',
+              '引擎要求文本以固定标记开头（如 <|endofprompt|>）时在这里声明；平台在每次调用前把它拼到文本开头，客户端发裸文本即可。')}>
+            {t('Text prefix', '文本前缀')}
+          </label>
+          <input className="control"
+            value={call.text_prefix || ''}
+            placeholder="<|endofprompt|>"
+            onChange={(e) => {
+              const v = e.target.value
+              onChange((cur) => {
+                const cm = cur || {}
+                const c = { ...(cm.call || {}) }
+                // 清空（含只敲了空格）＝这一项不声明：整键从名片上收走。
+                if (!String(v).trim()) delete c.text_prefix
+                else c.text_prefix = v
+                return { ...cm, call: c }
+              })
+            }} />
+        </div>
+
         {/* 输出格式：主格填「参数从哪个开关进去」，允许值只是这台引擎认哪几种容器，
             由扫描该开关的 choices 自动带出，也可以手改。两者都不是运行时的取值。
             这一段常驻显示：开关名空着时整块弱化，表示这台引擎不声明输出格式，
