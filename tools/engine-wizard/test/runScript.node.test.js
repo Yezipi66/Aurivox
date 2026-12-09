@@ -89,3 +89,37 @@ test('跑 .js：输出按行透传，工作目录是引擎目录，退出码如�
   assert.strictEqual(norm(cwdLine), norm(`cwd=${dir}`), '脚本要在引擎目录里跑')
   assert.ok(lines.some((e) => e.text === 'done'), '第二行输出也要透传')
 })
+
+// 卡死判定：不再有 30 分钟墙钟。脚本不吐输出时按窗口判死（stallMs 可由请求覆盖，
+//   测试用小窗口），输出在动时不掐，跑到自然结束。
+test('脚本长时间无输出 ⇒ STALLED，报错说的是卡死不是超时', async () => {
+  const { root } = tmpEngine({
+    'silent_demo.js': 'setTimeout(() => process.exit(0), 30000);\n',
+  })
+  const r = await callRun({ id: 'demo', root, file: 'silent_demo.js', stallMs: 1000 })
+  assert.match(r.body, /"code":"STALLED"/)
+  assert.match(r.body, /没有任何新输出/)
+  assert.ok(!/TIMEOUT/.test(r.body), '墙钟超时这个词不该再出现')
+}, { timeout: 8000 })
+
+test('输出一直在动 ⇒ 不判卡死，跑到自然结束', async () => {
+  const { root } = tmpEngine({
+    'chatty_demo.js': 'let n = 0;\n'
+      + 'const t = setInterval(() => { console.log("tick " + (++n)); '
+      + 'if (n >= 5) { clearInterval(t); process.exit(0); } }, 120);\n',
+  })
+  const r = await callRun({ id: 'demo', root, file: 'chatty_demo.js', stallMs: 1000 })
+  assert.match(r.body, /"ok":true/)
+}, { timeout: 8000 })
+
+test('请求没带 stallMs 或乱带 ⇒ 回到模块默认窗口，不炸', async () => {
+  const { root } = tmpEngine({
+    'quick_demo.js': 'console.log("quick");\n',
+  })
+  for (const bad of [undefined, 0, -5, 200, 99 * 60 * 1000]) {
+    const body = { id: 'demo', root, file: 'quick_demo.js' }
+    if (bad !== undefined) body.stallMs = bad
+    const r = await callRun(body)
+    assert.match(r.body, /"ok":true/, `stallMs=${bad}`)
+  }
+})

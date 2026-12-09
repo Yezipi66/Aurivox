@@ -21,6 +21,29 @@ import FolderBrowser from './FolderBrowser.jsx'
 // 下载来源（HF / 魔搭）的判定只有一处：downloadSource.js 的 sourceOf。
 //   显示的命令、列清单用的 tool、清单逐行回写的 tool 都从它取。
 
+// 耗时计时器（纯显示）：activeKey 从 null 变成某个键时从 0 起跳秒，变回 null 归零。
+//   后端按「真卡死」判失败，这里不做任何超时判断。
+function useElapsedSeconds (activeKey) {
+  const [elapsed, setElapsed] = React.useState(0)
+  React.useEffect(() => {
+    if (!activeKey) return undefined
+    const started = Date.now()
+    setElapsed(0)
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [activeKey])
+  return elapsed
+}
+
+const formatElapsed = (s) => {
+  const sec = Math.max(0, Number(s) || 0)
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const r = sec % 60
+  const pad = (n) => String(n).padStart(2, '0')
+  return h ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`
+}
+
 export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath }) {
   const { t, lang } = useT()
   const [r, setR] = React.useState(null)
@@ -298,6 +321,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
 
   // 跑上游脚本：同一时刻只跑一个，输出留在界面上。
   const [scriptBusy, setScriptBusy] = React.useState(null)
+  const scriptElapsed = useElapsedSeconds(scriptBusy)
   const [scriptOut, setScriptOut] = React.useState([])
   const [scriptArgs, setScriptArgs] = React.useState({})
   const scriptAbort = React.useRef(null)
@@ -333,6 +357,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
     if (n.has(repo)) n.delete(repo); else n.add(repo)
     return n
   })
+  const entryElapsed = useElapsedSeconds(entryBusy)
   const entryAbort = React.useRef(null)
   React.useEffect(() => {
     if (!id) { setEngineEntries([]); setRuntimeHints([]); setRuntimeRepos([]); return undefined }
@@ -526,6 +551,11 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
           <button className="btn btn-sm btn-danger" type="button" onClick={stopEngineEntry}>
             {t('Stop', '停止')}
           </button>
+        )}
+        {busy && (
+          <span className="field-hint" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {t('Elapsed', '已运行')} {formatElapsed(entryElapsed)}
+          </span>
         )}
       </div>
     )
@@ -1840,6 +1870,11 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
                       <button className="btn btn-sm btn-danger" type="button" onClick={stopScript}>
                         {t('Stop', '停止')}
                       </button>
+                    )}
+                    {busy && (
+                      <span className="field-hint" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {t('Elapsed', '已运行')} {formatElapsed(scriptElapsed)}
+                      </span>
                     )}
                   </div>
                 </div>

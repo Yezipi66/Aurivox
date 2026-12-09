@@ -304,8 +304,28 @@ function powershellPath () {
   return 'powershell.exe'
 }
 
-// 跑上游下载脚本的时间上限：权重动辄几 GB，按 30 分钟给；超时就杀掉，不留半个进程。
-const RUN_SCRIPT_TIMEOUT_MS = 30 * 60 * 1000
+// 跑上游下载/脚本不再按墙钟一刀切：权重动辄几 GB，30 分钟会截断还没下完的长下载，
+//   而引擎下载器只要还在吐进度就不该被打断。改为「真卡死」判定：超过
+//   RUN_SCRIPT_STALL_MS 没有任何新输出（stdout/stderr 一行都没有）才杀掉并报失败。
+//   断连接（关页面 / 点停止）仍由 res close 兜底杀进程；断点续传由下载器自己负责。
+const RUN_SCRIPT_STALL_MS = 10 * 60 * 1000
+
+// 卡死看门狗（两个 SSE 流共用）：每收到一行输出就重置计时；超过窗口一行都没有，
+//   就杀掉子进程并交给 onFire 收尾。arm 重置计时，disarm 在收尾时拆表。
+function stallWatchdog (child, stallMs, onFire) {
+  let timer = null
+  const arm = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      try { child.kill() } catch { /* 已经退出 */ }
+      onFire()
+    }, stallMs)
+    if (timer.unref) timer.unref()
+  }
+  const disarm = () => { if (timer) { clearTimeout(timer); timer = null } }
+  return { arm, disarm }
+}
 
 // 安装文档的候选位置：README 只写「去 docs 看」时，命令在这类文件里。
 //   固定几个常见位置先试；都不中再列 docs/ 的一层子目录（按语言分子目录的仓库很常见）。
@@ -2140,23 +2160,30 @@ function handleEngineDownload (req, res) {
       return
     }
     let finished = false
+    let watchdog = null
     const finish = (ok, payload) => {
       if (finished) return
       finished = true
-      clearTimeout(timer)
+      if (watchdog) watchdog.disarm()
       writeDownloadSnapshot(root, id)
       send('done', { ok, ...payload })
       res.end()
     }
-    const timer = setTimeout(() => {
-      try { child.kill() } catch { /* 已经退出 */ }
-      finish(false, { code: 'TIMEOUT', error: 'Stopped after the time limit.', errorZh: '超过时间上限，已停止。' })
-    }, RUN_SCRIPT_TIMEOUT_MS)
+    // 卡死窗口可由请求覆盖（下限 1 秒、上限模块默认），客户端乱传就回默认。
+    const stallMs = (Number(body.stallMs) >= 1000 && Number(body.stallMs) <= RUN_SCRIPT_STALL_MS)
+      ? Number(body.stallMs) : RUN_SCRIPT_STALL_MS
+    watchdog = stallWatchdog(child, stallMs, () => finish(false, {
+      code: 'STALLED',
+      error: 'No new output for ' + Math.round(stallMs / 60000)
+        + ' minutes; the process looked stuck and has been stopped.',
+      errorZh: '超过 ' + Math.round(stallMs / 60000) + ' 分钟没有任何新输出，判定为卡死，已停止。',
+    }))
+    watchdog.arm()
     if (typeof res.on === 'function') {
       res.on('close', () => {
         if (finished) return
         finished = true
-        clearTimeout(timer)
+        if (watchdog) watchdog.disarm()
         try { child.kill() } catch { /* 已经退出 */ }
       })
     }
@@ -2164,6 +2191,8 @@ function handleEngineDownload (req, res) {
       for (const line of buf.toString('utf8').split(/\r?\n/)) {
         if (line.trim()) send('line', { text: line, err: !!isErr })
       }
+      // 有新输出就重置卡死计时：下载器只要还在吐进度就不该被打断。
+      if (!finished) watchdog.arm()
     }
     child.stdout.on('data', (b) => onData(b, false))
     child.stderr.on('data', (b) => onData(b, true))
@@ -2341,26 +2370,36 @@ function handleRunScript (req, res) {
       res.end()
       return
     }
-    // error 与 close 可能都来，超时与客户端断开也会来收尾：只发一次 done。
+    // error 与 close 可能都来，卡死与客户端断开也会来收尾：只发一次 done。
     let finished = false
+    let watchdog = null
     const finish = (ok, payload) => {
       if (finished) return
       finished = true
-      clearTimeout(timer)
+      if (watchdog) watchdog.disarm()
       send('done', { ok, ...payload })
       res.end()
     }
-    const timer = setTimeout(() => {
-      try { child.kill() } catch (e) { /* 已经退出 */ }
-      send('line', { text: 'Stopped after the time limit.', err: true })
-      finish(false, { code: 'TIMEOUT', error: 'Stopped after the time limit.', errorZh: '超过时间上限，已停止。' })
-    }, RUN_SCRIPT_TIMEOUT_MS)
+    // 卡死窗口可由请求覆盖（下限 1 秒、上限模块默认），客户端乱传就回默认。
+    const stallMs = (Number(body.stallMs) >= 1000 && Number(body.stallMs) <= RUN_SCRIPT_STALL_MS)
+      ? Number(body.stallMs) : RUN_SCRIPT_STALL_MS
+    watchdog = stallWatchdog(child, stallMs, () => {
+      send('line', { text: 'No new output for ' + Math.round(stallMs / 60000)
+        + ' minutes; the process looked stuck and has been stopped.', err: true })
+      finish(false, {
+        code: 'STALLED',
+        error: 'No new output for ' + Math.round(stallMs / 60000)
+          + ' minutes; the process looked stuck and has been stopped.',
+        errorZh: '超过 ' + Math.round(stallMs / 60000) + ' 分钟没有任何新输出，判定为卡死，已停止。',
+      })
+    })
+    watchdog.arm()
     // 使用者关掉页面或点了停止，连接一断就杀掉子进程，不留后台下载。
     if (typeof res.on === 'function') {
       res.on('close', () => {
         if (finished) return
         finished = true
-        clearTimeout(timer)
+        if (watchdog) watchdog.disarm()
         try { child.kill() } catch (e) { /* 已经退出 */ }
       })
     }
@@ -2368,6 +2407,8 @@ function handleRunScript (req, res) {
       for (const line of buf.toString('utf8').split(/\r?\n/)) {
         if (line.trim()) send('line', { text: line, err: !!isErr })
       }
+      // 有新输出就重置卡死计时：下载器只要还在吐进度就不该被打断。
+      if (!finished) watchdog.arm()
     }
     child.stdout.on('data', (b) => onData(b, false))
     child.stderr.on('data', (b) => onData(b, true))
@@ -3960,6 +4001,7 @@ module.exports = {
   // 这两个导出给测试：第 3 步「上游自己的下载方式」全靠它们，
   //   让守卫测试能直接验证「拆成三段 + 不猜」。
   extractDownloadCommands, extractRepoLinks, parseDownloadCmd, snapshotSourceOf,
+  stallWatchdog,
   classifyRepoUrl, scanShellDownloadUrls, shellRepoRows,
   mergeRepoRows,
   buildEngineDownloadEntries, expandEngineArgv, scanEngineScriptCandidates, scanRuntimeDownloads,
