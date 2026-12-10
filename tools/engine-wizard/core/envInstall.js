@@ -665,6 +665,44 @@ function escapeReg (s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+// 从一条 uv 输出里取某个包的解析版本：`Would install torchaudio==2.11.1` 得到 2.11.1。
+function parseVersionOf (text, name) {
+  const m = String(text || '').match(new RegExp(`${escapeReg(name)}[=\\s-]+v?(\\d+\\.\\d+(?:\\.\\d+)?)`, 'i'))
+  return m ? m[1] : null
+}
+
+// 问一次「这个索引上 torchaudio 的最新版本」。只读：--dry-run 不落盘。
+//   返回 null 表示问不到（网络、渠道无包、参数不全），调用方照原命令装。
+function probeTorchPairOnIndex (opts = {}) {
+  const argv = Array.isArray(opts.argv) ? opts.argv : []
+  const pipAt = argv.indexOf('pip')
+  const indexArgs = []
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--index-url' || argv[i] === '--extra-index-url') {
+      indexArgs.push(argv[i], argv[i + 1] || '')
+      i += 1
+    }
+  }
+  if (pipAt <= 0 || indexArgs.length === 0) return null
+  const target = opts.python ? ['-p', opts.python] : []
+  const probe = [...argv.slice(0, pipAt), 'pip', 'install', '--dry-run', ...target,
+    'torchaudio', ...indexArgs]
+  let r
+  try {
+    r = spawnSync(probe[0], probe.slice(1), {
+      encoding: 'utf8', timeout: opts.timeoutMs || 180000, windowsHide: true, shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'], env: childEnvFor(opts.root || process.cwd(), undefined),
+    })
+  } catch (e) {
+    return null
+  }
+  if (!r || r.error || r.status !== 0) return null
+  const version = parseVersionOf(r.stdout, 'torchaudio') || parseVersionOf(r.stderr, 'torchaudio')
+  if (!version) return null
+  const minor = version.split('.').slice(0, 2).join('.')
+  return { version, minor }
+}
+
 // 在该引擎自己的环境里 import 一个模块，返回 { ok, mod, code, detail }。
 function probeImportInEngineVenv (root, id, mod, timeoutMs) {
   const py = engineVenvPythonAbs(root, id)
@@ -1087,6 +1125,34 @@ async function runEnv (input = {}) {
             + '如果该路径不存在，请确认平台文件完整，或将 uv 加入 PATH 后重试。',
           note: 'Installation did not start.',
           noteZh: '安装未开始。',
+        }
+      }
+    }
+
+    // 平台自己给 torch 系换后端时，命令里是裸的 `torch` 与 `torchaudio`：解析器各挑
+    //   各自的最新版，而索引上 torchaudio 常落后 torch 几档，于是装出一对次版本不同的
+    //   包。这样的组合能 import，却在解码时按 ABI 崩掉。这里先问索引上 torchaudio 的
+    //   最新版本，再把 torch 钉到同一档；问不到就照原命令装，不猜。
+    if (!step.torchcodec) {
+      const idx = argv.findIndex((a) => a === '--index-url' || a === '--extra-index-url')
+      // 只认「包名那一个」torch：`--reinstall-package torch` 里的同名值不是要装的包，
+      //   把它改成带版本号，uv 会把版本串当成包名。
+      const tAt = argv.reduce((found, a, at) => (
+        a === 'torch' && argv[at - 1] !== '--reinstall-package' ? at : found), -1)
+      const pinned = argv.some((a) => /^torch(==|>=|~=)/.test(a))
+      if (idx > 0 && tAt > 0 && argv.includes('torchaudio') && !pinned) {
+        const pairProbe = typeof input.probeTorchPair === 'function'
+          ? input.probeTorchPair
+          : ((typeof input.runStep === 'function' && input.runStep !== runOne)
+            ? null : probeTorchPairOnIndex)
+        const v = pairProbe
+          ? pairProbe({ argv, root, python: engineVenvPythonAbs(root, String(input.id || '')) })
+          : null
+        if (v && v.minor) {
+          argv[tAt] = `torch==${v.minor}.*`
+          step.torchPair = { minor: v.minor, torchaudio: v.version }
+        } else {
+          step.torchPair = null
         }
       }
     }
@@ -1570,6 +1636,7 @@ module.exports = {
   verifyEngineEnvImports,
   ensurePkgResources,
   probeImportInEngineVenv,
+  probeTorchPairOnIndex,
   probeTorchBackend,
   torchBackendOf,
   parseProgress,

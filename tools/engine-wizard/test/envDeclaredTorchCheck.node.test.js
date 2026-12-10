@@ -223,3 +223,43 @@ test('包装上了但 import 失败：结论是「加载失败」，不许再叫
     '装载失败时再建议补装一次，只会让人反复重装同一个包')
   assert.match(r.errorZh, /Could not load libtorchcodec/)
 })
+
+test('换后端的 torch 系安装：把 torch 钉到 torchaudio 的同一档，不各挑最新', async () => {
+  const { root } = mkEngine('pinpair', 'numpy\ntorch\ntorchaudio\n')
+  const ran = []
+  const r = await envMod.runEnv({
+    id: 'pinpair', root, execute: true, manifest: {},
+    backend: 'ipex', recommendedBackend: 'ipex',
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push(argv.slice())
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchPair: () => ({ version: '2.11.1', minor: '2.11' }),
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  const step = ran.find((a) => a.includes('torchaudio') && a.includes('--index-url'))
+  assert.ok(step, `换后端那一步必须执行：${JSON.stringify(ran.map((a) => a.join(' ')))}`)
+  assert.ok(step.includes('torch==2.11.*'),
+    `torch 应钉到 torchaudio 的同一档，否则两者各挑最新就会错配：${step.join(' ')}`)
+  assert.ok(step.includes('--reinstall-package') && step[step.indexOf('--reinstall-package') + 1] === 'torch',
+    '重装标记后面的包名不能被改写成版本串')
+})
+
+test('问不到索引上的 torchaudio 版本时照原命令装，不猜版本', async () => {
+  const { root } = mkEngine('pinpair2', 'numpy\ntorch\ntorchaudio\n')
+  const ran = []
+  await envMod.runEnv({
+    id: 'pinpair2', root, execute: true, manifest: {},
+    backend: 'ipex', recommendedBackend: 'ipex',
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push(argv.slice())
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchPair: () => null,
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  const step = ran.find((a) => a.includes('torchaudio') && a.includes('--index-url'))
+  assert.ok(step, '换后端那一步仍要执行')
+  assert.ok(!step.some((a) => /^torch==/.test(a)),
+    `问不到版本时不许猜一个钉上去：${step.join(' ')}`)
+})
