@@ -1034,3 +1034,16 @@ test('⭐⭐ 声明了列表外的版本时，下拉里必须有它，否则 sel
   })
   assert.deepStrictEqual(p.python_version_options, sorted, '选项要按版本号排序')
 })
+
+test('环境已存在时，计划里分别给出「已装版本」与「重建会用哪一档」', () => {
+  const { root, engineDir: dir } = mkdtempEngineWithManifest('pyinst', 'requirements.txt')
+  fs.mkdirSync(path.join(dir, '.venv'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.venv', 'pyvenv.cfg'),
+    'home = C:/Python310\nimplementation = CPython\nversion_info = 3.10\n')
+  const p = envMod.buildEnvPlan({ id: 'pyinst', root, manifest: {}, execute: false,
+    pythonVersion: '3.11' })
+  assert.strictEqual(p.ok, true, p.error)
+  assert.strictEqual(p.python_version_installed, '3.10',
+    '已装版本要从现有 venv 读出来，不能只报「若重建会用哪一档」')
+  assert.strictEqual(p.python_version, '3.11')
+})

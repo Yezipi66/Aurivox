@@ -702,6 +702,20 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
                     ))}
                   </Select>
                   <p className="field-hint" style={{ marginTop: 'var(--sp-6)' }}>
+                    {preview.python_version_installed
+                      && preview.python_version_installed !== (pythonVersion || preview.python_version) ? (
+                        <span>
+                          {t(`This engine already has an environment on Python ${preview.python_version_installed}. `
+                            + `Only "rebuild from scratch" switches it to ${pythonVersion || preview.python_version}; `
+                            + 're-running the remaining steps keeps the existing one.',
+                            `该引擎已有一个 Python ${preview.python_version_installed} 的环境。`
+                            + `只有「从头重装本步」才会换成 ${pythonVersion || preview.python_version}，`
+                            + '只重跑后续步骤时仍用现有的这一个。')}
+                        </span>
+                      ) : null}
+                    {preview.python_version_installed
+                      && preview.python_version_installed !== (pythonVersion || preview.python_version)
+                      ? <br /> : null}
                     {preview.python_version_declared
                       ? t(`The engine declares ${preview.python_version_declared}. A declaration `
                         + 'means upstream tested that range, not that every dependency ships a wheel '

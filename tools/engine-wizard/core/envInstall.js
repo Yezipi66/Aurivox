@@ -330,11 +330,14 @@ function mergeVersionOptions (pool, extra) {
 function pythonMeta (root, id, venv) {
   const declared = readEnginePythonVersion(engineDir(id, root))
   const current = venv ? venv.pythonVersion : null
+  // 环境已经建好时，真正在用的版本与「若要重建会用的版本」是两件事：第 1 步一旦完成
+  //   就跳过，重建的版本不会生效。把已装版本单独读出来，界面才能把两者分开说。
+  const installed = readInstalledPythonVersion(root, id)
   const options = PYTHON_VERSION_POOL.slice()
   // 当前生效的版本必须在选项里：不在的话 <select> 会把第一项当成选中项显示出来，
   //   看上去像「平台要用 3.8 建环境」，而实际用的是声明里那一档。
   //   引擎声明的版本也一并保住，同理。
-  for (const v of [current, declared ? declared.version : null]) {
+  for (const v of [current, installed, declared ? declared.version : null]) {
     if (v && !options.includes(v)) options.push(v)
   }
   options.sort((a, b) => {
@@ -344,9 +347,24 @@ function pythonMeta (root, id, venv) {
   })
   return {
     python_version: current,
+    python_version_installed: installed,
     python_version_source: venv ? venv.pythonVersionSource : null,
     python_version_declared: declared ? (declared.spec || declared.version) : null,
     python_version_options: options,
+  }
+}
+
+// 读 engines/<id>/.venv/pyvenv.cfg 里的实际版本（3.10 这种两段形式）。
+//   没有环境或文件读不出来时返回 null：这只是补充说明，不参与安装计划。
+function readInstalledPythonVersion (root, id) {
+  try {
+    const cfg = path.join(engineVenvDirAbs(root, id), 'pyvenv.cfg')
+    const text = fs.readFileSync(cfg, 'utf8')
+    const m = text.match(/^version_info\s*=\s*"?(\d+\.\d+)/m)
+      || text.match(/^version\s*=\s*"?(\d+\.\d+)/m)
+    return m ? m[1] : null
+  } catch (e) {
+    return null
   }
 }
 
