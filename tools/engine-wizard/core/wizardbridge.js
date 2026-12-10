@@ -3824,6 +3824,10 @@ function handleDiscover (req, res) {
       source,
       params,
       groups,
+      // 反射剔掉、没有进入参数池的条目。它们不是「不存在」：language/emotion 这类
+      //   默认值为 None 的参数会落在这里，不带出去就只剩参数池少几项，界面上无从发现。
+      excluded: (takePython && pythonDraft && pythonDraft.ok && Array.isArray(pythonDraft.excluded))
+        ? pythonDraft.excluded : [],
       // 位置参数：{name, nargs, type, required, help, subcommand, source_file}
       //   nargs 说明它收几个词；求不出时为 null，不猜。
       positionals,

@@ -12,7 +12,7 @@ import EngineIdentity from './EngineIdentity'
 import { computeCliFill, computePythonFill, withPythonEntryFromScan } from './scanAutofill'
 import { modelFilesOf } from './declarationFill'
 import { withDeclaredPostFromRecord } from './manifestAutoFill'
-import { PARAM_MIME, dragLabelOf, isParamTaken, addParamsFromScan, syncParamsFromScan, scanParamFor } from './paramDrop'
+import { PARAM_MIME, dragLabelOf, isParamTaken, applyParamDrop, addParamsFromScan, syncParamsFromScan, scanParamFor } from './paramDrop'
 import { entryFileOf } from './entryChoiceField'
 import { scopeParams } from './paramScope'
 import { loadSession, saveSession } from './useInstallSession'
@@ -136,6 +136,7 @@ export default function ManifestPage ({
   //   真正属于推理的那十几个要在一百多个里翻。收窄的依据与数量摆在左栏，
   //   由使用者一键切回全量（见 EngineScanZone）。
   const scanned = (scan && scan.params) || []
+  const excluded = (scan && scan.excluded) || []
   const entryCands = (scan && scan.entry_candidates) || []
   const entryForPool = entryFileOf(manifest || {}, entryCands) ||
     ((scan && scan.entry && scan.entry.file) || '')
@@ -165,6 +166,21 @@ export default function ManifestPage ({
   //   弱化卡片只为提示，不阻止再次拖动：同一个参数可能同时喂两个槽位（正文与参考文本），
   //   也可能拖错格后要拖走。
   const usedParam = (p) => isParamTaken(manifest, p)
+  const excludedUsed = (x) => isParamTaken(manifest, {
+    source: 'python', name: x && x.name, target: x && x.name,
+  })
+  const addExcluded = (x) => {
+    if (!x || !x.name) return
+    onManifest((cur) => applyParamDrop(cur, {
+      source: 'python',
+      name: x.name,
+      target: x.name,
+      kind: 'text',
+      kind_certain: false,
+      help: x.reason || '',
+      group: '(root)',
+    }))
+  }
 
   // text 是 manifest 的纯派生：只有「切进 JSON 视图」这一刻现算，
   //   之后就是用户手里的编辑缓冲。
@@ -386,6 +402,8 @@ export default function ManifestPage ({
             onGroupChange={setGroup}
             scope={{ basis: scope.basis, outside: scope.outside,
               shown: scope.params.length, total: grouped.length }}
+            excluded={excluded} isExcludedUsed={excludedUsed}
+            onAddExcluded={addExcluded}
             listAll={poolAll} onListAll={setPoolAll}
             busy={busy} err={scanErr} />
         }
