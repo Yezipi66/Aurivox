@@ -354,6 +354,14 @@ function pythonMeta (root, id, venv) {
   }
 }
 
+// 从建环境的命令里取目标版本：`--python 3.11` 得到 3.11，取不到返回 null。
+function pythonVersionOfArgv (argv) {
+  const at = (Array.isArray(argv) ? argv : []).indexOf('--python')
+  if (at < 0 || !argv[at + 1]) return null
+  const m = String(argv[at + 1]).match(/(\d+)\.(\d+)/)
+  return m ? `${m[1]}.${m[2]}` : null
+}
+
 // 读 engines/<id>/.venv/pyvenv.cfg 里的实际版本（3.10 这种两段形式）。
 //   没有环境或文件读不出来时返回 null：这只是补充说明，不参与安装计划。
 function readInstalledPythonVersion (root, id) {
@@ -1103,6 +1111,30 @@ async function runEnv (input = {}) {
     try { fs.rmSync(venvDir, { recursive: true, force: true }) } catch (e) { /* 删不掉 ⇒ 由后续命令如实报错 */ }
     markPartialVenv(root, String(input.id || ''), null)
     doneKeys = readEnvProgress(root, String(input.id || ''), 'env')
+  }
+
+  // 目标版本与已装版本不一致时，已有环境必须整体重建。
+  //   uv venv 在已经存在的目录上不换解释器：pyvenv.cfg 保持原版本，而「已装依赖」
+  //   的记录还在，后续步骤会全部跳过，于是界面显示 3.11、环境仍是 3.10。
+  //   换版本是使用者的明确选择，这里连同完成记录一起清掉，与「从头重装本步」同义。
+  const venvCreateStep = steps.find((s) => s && isVenvCreateStep(s))
+  const wantPy = venvCreateStep ? pythonVersionOfArgv(venvCreateStep.argv) : null
+  const havePy = readInstalledPythonVersion(root, String(input.id || ''))
+  if (!resetProgress && wantPy && havePy && wantPy !== havePy) {
+    try {
+      fs.rmSync(engineVenvDirAbs(root, String(input.id || '')), { recursive: true, force: true })
+    } catch (e) { /* 删不掉 ⇒ 由第一步的命令如实报错 */ }
+    resetEnvProgress(root, String(input.id || ''), 'env')
+    doneKeys = readEnvProgress(root, String(input.id || ''), 'env')
+    stepsRun.push({
+      n: 0, of: steps.length, argv: [], argvKey: 'version-changed',
+      ok: true, status: 0, code: 'REBUILT',
+      output: `The engine environment was on Python ${havePy}; this run targets ${wantPy}, `
+        + 'so the old environment and its completion records were cleared and will be rebuilt.',
+      outputZh: `该引擎的环境原本是 Python ${havePy}，本次目标版本是 ${wantPy}，`
+        + '因此清掉了旧环境与完成记录，按目标版本重建。',
+      doneAt: new Date().toISOString(),
+    })
   }
 
   const persist = () => {
