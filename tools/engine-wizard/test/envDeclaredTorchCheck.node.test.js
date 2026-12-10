@@ -162,3 +162,45 @@ test('torchcodec 探测与安装步的 uv 前缀必须是完整解析前缀（py
   assert.match(codecRun.argv[pAt + 1], /engines[\\/]codecprefix[\\/]\.venv[\\/]Scripts[\\/]python\.exe$/)
   assert.strictEqual(codecRun.argv[pAt + 2], 'torchcodec')
 })
+
+test('装上的 torchaudio 还不到 2.9：不补装 torchcodec，自检也不要求它', async () => {
+  const { root } = mkEngine('oldta', 'torch\ntorchaudio\n')
+  const ran = []
+  const r = await envMod.runEnv({
+    id: 'oldta', root, execute: true, manifest: {},
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push({ argv: argv.slice() })
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchaudioVersion: () => ({ major: 2, minor: 8 }),
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  assert.ok(!ran.some((s) => s.argv.includes('torchcodec')),
+    `torchaudio 2.8 由它自己解码，不该再补装：${JSON.stringify(ran.map((s) => s.argv.join(' ')))}`)
+  assert.deepStrictEqual(r.envCheck.mods, ['torch', 'torchaudio'],
+    '用不上的包不能算进自检，否则第二步永远卡在红上')
+  const skipped = r.stepsRun.find((s) => s.code === 'SKIPPED' && /torchaudio 2\.8/.test(s.output || ''))
+  assert.ok(skipped, '跳过这一步要写清原因，不能让界面看起来像漏装')
+})
+
+test('装上的 torchaudio 是 2.9：照常补装，并带上目标解释器', async () => {
+  const { root } = mkEngine('newta', 'torch\ntorchaudio\n')
+  const ran = []
+  const r = await envMod.runEnv({
+    id: 'newta', root, execute: true, manifest: {},
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push({ argv: argv.slice() })
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchaudioVersion: () => ({ major: 2, minor: 9 }),
+    probeTorchcodec: () => ({ ok: true, channel: 'pypi', version: null }),
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  const codec = ran.find((s) => s.argv.includes('torchcodec'))
+  assert.ok(codec, '2.9 起解码走 torchcodec，这一步必须执行')
+  const pAt = codec.argv.indexOf('-p')
+  assert.ok(pAt > 0, `补装必须指定目标解释器：${codec.argv.join(' ')}`)
+  assert.match(codec.argv[pAt + 1], /engines[\\/]newta[\\/]\.venv[\\/]Scripts[\\/]python\.exe$/)
+})

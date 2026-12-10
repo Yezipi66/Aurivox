@@ -6,7 +6,7 @@
 
 const fs = require('node:fs')
 const { applyInstallChoices, declaredDeps } = require('./installChoices')
-const { judgeTorchcodecNeed, probeTorchcodecChannels, probeFailureResult, buildTorchcodecInstallArgv } = require('./torchcodecSupport')
+const { judgeTorchcodecNeed, atLeastTorchAudio29, probeTorchcodecChannels, probeFailureResult, buildTorchcodecInstallArgv } = require('./torchcodecSupport')
 const path = require('node:path')
 const { spawnSync, spawn } = require('node:child_process')
 const { projectRoot, engineDir } = require('./clone.js')
@@ -259,7 +259,7 @@ function torchcodecChannelArgs (alt, override) {
 }
 
 // torchcodec 补装步：排在 torch 相关步骤之后。渠道探测与装后 import 验证都在执行期做。
-function torchcodecStep (cwdRel, sync, alt, override, py) {
+function torchcodecStep (cwdRel, sync, alt, override, py, decidedBy) {
   // 渠道参数另存一份：执行期要按探测结果决定带不带它，从 argv 里按固定下标切
   //   会随 -p 的位置变化而错位。
   const channelArgs = torchcodecChannelArgs(alt, override)
@@ -271,10 +271,37 @@ function torchcodecStep (cwdRel, sync, alt, override, py) {
     cwd: cwdRel,
     needs_network: true,
     env: sync || undefined,
-    torchcodec: { override: override || null, fallbackPypi: true, channelArgs },
+    torchcodec: { override: override || null, fallbackPypi: true, channelArgs,
+      decided_by: decidedBy || 'unknown' },
     why: 'torchaudio 2.9 and later decode audio through TorchCodec; the platform installs it from the same channel as torch.',
     whyZh: 'torchaudio 2.9 起音频解码由 torchcodec 负责，与 torch 同渠道补装。',
   }
+}
+
+/**
+ * 读引擎环境里实际装上的 torchaudio 版本。
+ *
+ * 清单只写 `torchaudio` 而不钉版本时，计划期判不出它是几版；装完就能直接问它。
+ *   2.9 之前 torchaudio 自己解码，不需要 torchcodec，这一步就该整个跳过，
+ *   而不是先补装一次再让自检去挑。
+ * 探测不出来返回 null：那表示「不知道」，调用方按必要时补装处理，
+ *   不能因为一次探测失败就让需要解码的引擎缺件。
+ */
+function readTorchaudioVersion (root, id, timeoutMs) {
+  const py = engineVenvPythonAbs(root, id)
+  if (!py || !fs.existsSync(py)) return null
+  let r
+  try {
+    r = spawnSync(py, ['-c', 'import torchaudio; print(torchaudio.__version__)'], {
+      encoding: 'utf8', timeout: timeoutMs || 60000, windowsHide: true, shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'], env: childEnvFor(root, undefined),
+    })
+  } catch (e) {
+    return null
+  }
+  if (r.error || r.status !== 0) return null
+  const m = String(r.stdout || '').trim().match(/(\d+)\.(\d+)/)
+  return m ? { major: Number(m[1]), minor: Number(m[2]) } : null
 }
 
 /**
@@ -478,10 +505,13 @@ function buildEnvPlan (input = {}) {
       extras,
     })
     // torchcodec 补装步排在最后：主清单与 torch 都装完再补。
+    //   decided_by 传下去：'spec' 表示清单钉了版本、计划期就有结论；
+    //   'unknown' 表示清单只写了包名、要等装完按实际版本再判（见执行期那一段）。
     if (torchcodecStepNeed(specs, declaredDeps(dir, guess), guess.alternative, input.torchcodecBackend)) {
       guessSteps.push(torchcodecStep(path.join('engines', id, guess.cwd || '.'),
         guessSync ? syncEnvFor(engineVenvDirAbs(root, id)) : null,
-        guess.alternative, input.torchcodecBackend, guessAltTarget))
+        guess.alternative, input.torchcodecBackend, guessAltTarget,
+        judgeTorchcodecNeed(specs).decided_by))
     }
     return {
       ok: true, id, from: 'probe', from_file: guess.from,
@@ -982,6 +1012,9 @@ async function runEnv (input = {}) {
   cleanStaleUvBuilds(root)
   const steps = (plan.steps || []).filter((s) => s && s.kind === 'env' && s.argv)
   const stepsRun = []
+  // 运行期判定「这台引擎的 torchaudio 还不到 2.9，用不上 torchcodec」后置位：
+  //   自检据此不再要求它，与「没装成」区分开。
+  let codecSkipped = false
   const probe = typeof input.probeImport === 'function' ? input.probeImport : null
   const runStep = typeof input.runStep === 'function' ? input.runStep : runOne
 
@@ -1053,6 +1086,27 @@ async function runEnv (input = {}) {
     // torchcodec 补装步：执行期先探测渠道（torch 索引优先、PyPI 兜底），按胜出渠道装。
     //   全部渠道都解析不出时如实报错并列出已探测渠道；探测失败则整步不装。
     if (step.torchcodec) {
+      // 清单只写了 torchaudio、没钉版本（decided_by = 'unknown'）：计划期没有结论，
+      //   这时候按装完的实际版本判。还不到 2.9 就整步跳过，那一版 torchaudio
+      //   自己解码，补装 torchcodec 只是多一个用不上的包，还会把自检卡在红上。
+      if (step.torchcodec.decided_by !== 'spec') {
+        const versionProbe = typeof input.probeTorchaudioVersion === 'function'
+          ? input.probeTorchaudioVersion : readTorchaudioVersion
+        const tv = versionProbe(root, String(input.id || ''))
+        if (tv && !atLeastTorchAudio29(tv)) {
+          stepsRun.push({
+            n: i + 1, of: steps.length, argv, argvKey: argv.join(' '),
+            ok: true, status: 0, code: 'SKIPPED',
+            output: `torchaudio ${tv.major}.${tv.minor} is installed in this engine's environment; `
+              + 'TorchCodec is only needed from 2.9 on, so this step is skipped.',
+            outputZh: `该引擎环境里装的是 torchaudio ${tv.major}.${tv.minor}，`
+              + '2.9 之前由它自己解码，不需要 torchcodec，跳过这一步。',
+            doneAt: new Date().toISOString(),
+          })
+          codecSkipped = true
+          continue
+        }
+      }
       // 探测与安装都用解析后的完整 uv 前缀：PATH 上是 1 个 token，venv 自带时是 3 个（python -m uv）。
       //   只取 argv[0] 会变成 python 直接找 pip 脚本，探测两个渠道都必失败。
       const uvPrefix = argv.slice(0, argv.length - (step.argv.length - 1))
@@ -1320,7 +1374,12 @@ async function runEnv (input = {}) {
   const v = verifyEngineEnvImports(root, String(input.id || ''),
     steps, plan.alternative, { probe: probe || undefined,
       specs: plan.specs,
-      excluded: (plan.choices && plan.choices.excluded) || [] })
+      excluded: [
+        ...(((plan.choices && plan.choices.excluded) || [])),
+        // 运行期判出来「用不上 torchcodec」时，自检不能再要求它：
+        //   跳过的原因不是没装成，是这一版 torchaudio 不需要。
+        ...(codecSkipped ? ['torchcodec'] : []),
+      ] })
   if (v.checked && v.missing.length > 0) {
     return {
       ...plan,
