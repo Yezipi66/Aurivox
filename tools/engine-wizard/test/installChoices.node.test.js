@@ -61,7 +61,8 @@ test('所选后端等于本机推荐（Intel 选 XPU）⇒ 照样改写，第三
   assert.strictEqual(argv.length, 3, `应当是主装 + torch 追加 + torchcodec 补装三步：${argv.join(' | ')}`)
   assert.match(argv[1], /--index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/)
   // torchcodec 与 torch 同渠道补装：torchaudio 2.9 起音频解码走 torchcodec。
-  assert.match(argv[2], /install torchcodec --index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/)
+  // 目标解释器必须跟着命令一起出现，否则 uv 会装进平台自己的虚拟环境。
+  assert.match(argv[2], /install -p .+torchcodec --index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/)
   assert.strictEqual(fs.readFileSync(path.join(dir, EXCLUDES_FILE), 'utf8'),
     'torch\ntorchaudio\n')
 })
@@ -163,8 +164,8 @@ test('requirements 只声明 torchaudio（没有 torch 那一行）换后端 ⇒
   assert.match(argv[1], /--reinstall-package torch\b/, argv[1])
   assert.match(argv[1], /\btorchaudio\b.*\btorch\b|\btorch\b.*\btorchaudio\b/, argv[1])
   assert.match(argv[1], /--index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/, argv[1])
-  // torchcodec 补装步跟在 torch 后面，同渠道。
-  assert.match(argv[2], /install torchcodec --index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/, argv[2])
+  // torchcodec 补装步跟在 torch 后面，同渠道，并且指定目标解释器。
+  assert.match(argv[2], /install -p .+torchcodec --index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/, argv[2])
 })
 
 // 对照：用户显式要跳过 torch 时，尊重用户的选择，不强行把它塞回来重装。

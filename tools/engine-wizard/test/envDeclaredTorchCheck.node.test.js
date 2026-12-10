@@ -154,5 +154,11 @@ test('torchcodec 探测与安装步的 uv 前缀必须是完整解析前缀（py
   assert.ok(at > 0, `安装步形状异常：${codecRun.argv.join(' ')}`)
   assert.deepStrictEqual(seen[0].uvPrefix, codecRun.argv.slice(0, at),
     '探测收到的 uv 前缀必须与实际执行的前缀一致（完整 python -m uv）')
-  assert.deepStrictEqual(codecRun.argv.slice(at, at + 3), ['pip', 'install', 'torchcodec'])
+  // 目标解释器必须写进命令：不带 -p 时 uv 装的是平台自己的虚拟环境，
+  //   而自检验的是引擎环境，界面只会报「装到了别处」。
+  assert.deepStrictEqual(codecRun.argv.slice(at, at + 2), ['pip', 'install'])
+  const pAt = codecRun.argv.indexOf('-p')
+  assert.ok(pAt > at, `torchcodec 步缺少目标解释器：${codecRun.argv.join(' ')}`)
+  assert.match(codecRun.argv[pAt + 1], /engines[\\/]codecprefix[\\/]\.venv[\\/]Scripts[\\/]python\.exe$/)
+  assert.strictEqual(codecRun.argv[pAt + 2], 'torchcodec')
 })

@@ -259,14 +259,19 @@ function torchcodecChannelArgs (alt, override) {
 }
 
 // torchcodec 补装步：排在 torch 相关步骤之后。渠道探测与装后 import 验证都在执行期做。
-function torchcodecStep (cwdRel, sync, alt, override) {
+function torchcodecStep (cwdRel, sync, alt, override, py) {
+  // 渠道参数另存一份：执行期要按探测结果决定带不带它，从 argv 里按固定下标切
+  //   会随 -p 的位置变化而错位。
+  const channelArgs = torchcodecChannelArgs(alt, override)
   return {
     kind: 'env',
-    argv: buildTorchcodecInstallArgv(torchcodecChannelArgs(alt, override)),
+    // 与其它步骤同一条口径：uv 不带 -p 时装进的是平台自己的虚拟环境，而自检
+    //   验的是引擎环境，两者不一致时界面只能报「装到了别处」。
+    argv: withTargetPython(buildTorchcodecInstallArgv(channelArgs), py),
     cwd: cwdRel,
     needs_network: true,
     env: sync || undefined,
-    torchcodec: { override: override || null, fallbackPypi: true },
+    torchcodec: { override: override || null, fallbackPypi: true, channelArgs },
     why: 'torchaudio 2.9 and later decode audio through TorchCodec; the platform installs it from the same channel as torch.',
     whyZh: 'torchaudio 2.9 起音频解码由 torchcodec 负责，与 torch 同渠道补装。',
   }
@@ -476,7 +481,7 @@ function buildEnvPlan (input = {}) {
     if (torchcodecStepNeed(specs, declaredDeps(dir, guess), guess.alternative, input.torchcodecBackend)) {
       guessSteps.push(torchcodecStep(path.join('engines', id, guess.cwd || '.'),
         guessSync ? syncEnvFor(engineVenvDirAbs(root, id)) : null,
-        guess.alternative, input.torchcodecBackend))
+        guess.alternative, input.torchcodecBackend, guessAltTarget))
     }
     return {
       ok: true, id, from: 'probe', from_file: guess.from,
@@ -1051,7 +1056,7 @@ async function runEnv (input = {}) {
       // 探测与安装都用解析后的完整 uv 前缀：PATH 上是 1 个 token，venv 自带时是 3 个（python -m uv）。
       //   只取 argv[0] 会变成 python 直接找 pip 脚本，探测两个渠道都必失败。
       const uvPrefix = argv.slice(0, argv.length - (step.argv.length - 1))
-      const channelArgs = step.argv.slice(4)
+      const channelArgs = (step.torchcodec.channelArgs || []).slice()
       // 探测谁的执行权在调用方：显式注入 probeTorchcodec 就用注入的；
       //   注入了 runStep（调用方接管执行，测试场景）时跳过真探测、沿用计划渠道；
       //   都没注入才真探测（torch 索引优先、PyPI 兜底）。
@@ -1075,7 +1080,11 @@ async function runEnv (input = {}) {
           noteZh: 'torchcodec 没有开始安装；环境其余部分不受影响。',
         }
       }
-      argv.splice(0, argv.length, ...uvPrefix, 'pip', 'install', 'torchcodec',
+      // 头部（pip install [-p <引擎 python>] torchcodec）原样保留，只按探测结果
+      //   决定尾部渠道参数留不留：走 PyPI 时留着它会把请求指回 torch 的索引。
+      const tail = step.argv.slice(1)
+      const base = tail.slice(0, tail.length - channelArgs.length)
+      argv.splice(0, argv.length, ...uvPrefix, ...base,
         ...(probeRes.channel === 'pypi' ? [] : channelArgs))
       step.torchcodecChannel = probeRes.channel
       step.torchcodecVersion = probeRes.version
