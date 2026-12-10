@@ -234,8 +234,16 @@ BIND_SLOTS = ("self", "text", "ref_audio", "output_path")
 BIND_SLOT_NAMES = {
     "text": "text",
     "ref_audio": "ref_audio",
+    "ref_audio_path": "ref_audio",
+    "speaker_wav": "ref_audio",
+    "prompt_wav": "ref_audio",
+    "prompt_audio": "ref_audio",
+    "ref_text": "ref_text",
+    "prompt_text": "ref_text",
+    "reference_text": "ref_text",
     "output_path": "output_path",
     "output_dir": "output_path",
+    "file_path": "output_path",
 }
 
 
@@ -409,46 +417,120 @@ def _signature_from_fn(fn):
     return pairs, var
 
 
+def _const_str(node):
+    """取 ast 常量字符串；不是常量或不是字符串就返回 None。"""
+    index_type = getattr(ast, "Index", None)
+    if index_type is not None and isinstance(node, index_type):
+        node = node.value
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _packed_keys(fn, var_name):
+    """从 run(self, inputs: dict) 的方法体里取 inputs 读取的键。
+
+    `.get("key", default)` 与 `["key"]` 都认。前者是可选键，后者是必填键；
+    默认值节点原样带出去，类型推断仍走 _default_from_node。
+    """
+    found = {}
+
+    def take(node):
+        if isinstance(node, ast.Call):
+            f = node.func
+            if (isinstance(f, ast.Attribute) and f.attr == "get"
+                    and isinstance(f.value, ast.Name) and f.value.id == var_name):
+                if node.args:
+                    key = _const_str(node.args[0])
+                    if key:
+                        found.setdefault(key, {
+                            "default_node": node.args[1] if len(node.args) > 1 else None,
+                            "required": False,
+                        })
+        elif isinstance(node, ast.Subscript):
+            if isinstance(node.value, ast.Name) and node.value.id == var_name:
+                key = _const_str(node.slice)
+                if key:
+                    found.setdefault(key, {"default_node": None, "required": True})
+
+    for node in ast.walk(fn):
+        take(node)
+    return found
+
+
+def _packed_bind_candidates(fn, phase):
+    """打包字典里属于平台 bind 槽位的键，交给自动填写认槽位。"""
+    pairs, _ = _signature_from_fn(fn)
+    remaining = [name for name, _ in pairs if name != "self"]
+    if len(remaining) != 1:
+        return []
+    out = []
+    for key in _packed_keys(fn, remaining[0]):
+        slot = BIND_SLOT_NAMES.get(key)
+        if slot:
+            out.append({"name": key, "target": key, "phase": phase, "bind_slot": slot})
+    return out
+
+
+def _entry_for(name, phase, default_node, doc, skip, required=None, ann_node=None):
+    """构造一条静态反射条目；名字与默认值的解释只留在这里。"""
+    if name in BIND_SLOTS:
+        return None
+    if name in skip:
+        return {"name": name, "phase": phase, "skipped": True,
+                "why": "spec.skip 点名的参数（宿主自己要用，不进 parameters[]）"}
+    default, kind, source = _default_from_node(default_node)
+    default_repr = _safe_unparse(default_node)
+    default_repr = default_repr[:120] if default_repr is not None else None
+    entry = {
+        "name": name,
+        "phase": phase,
+        "required": (default_node is None if required is None else required),
+        "default": default,
+        "default_repr": default_repr,
+        "kind": kind,
+        "annotation": _annotation_from_node(ann_node),
+        "name_hint": _hint_from_name(name),
+        "help": _extract_help(doc, name),
+    }
+    ann = entry.get("annotation") or {}
+    if ann.get("literal_choices"):
+        entry["upstream_choices"] = ann["literal_choices"]
+    return entry
+
+
 def _reflect_fn_node(fn, phase, skip, fallback_doc=None):
     """静态反射一个函数节点，返回 (参数清单, 警告)。"""
     if fn is None:
         return [], None
     doc = ast.get_docstring(fn) or fallback_doc
     pairs, var = _signature_from_fn(fn)
+    remaining = [(n, d) for n, d in pairs if n != "self"]
+    # run(self, inputs: dict)：签名里只有一个打包字典。真正可调的是方法体读取的键；
+    #   只反射 inputs 本身会让界面少掉整张参数表。
+    if len(remaining) == 1 and remaining[0][0] not in BIND_SLOTS:
+        packed = _packed_keys(fn, remaining[0][0])
+        if packed:
+            out = []
+            for key, info in packed.items():
+                entry = _entry_for(key, phase, info["default_node"], doc, skip,
+                                   required=info["required"])
+                if entry is not None:
+                    out.append(entry)
+            return out, "调用期：按 %s 字典展开 %d 个键" % (remaining[0][0], len(packed))
     out = []
     for v in var:
         out.append({**v, "phase": phase})
     for name, default_node in pairs:
-        if name in BIND_SLOTS:
-            continue
-        if name in skip:
-            out.append({"name": name, "phase": phase, "skipped": True,
-                        "why": "spec.skip 点名的参数（宿主自己要用，不进 parameters[]）"})
-            continue
-        default, kind, source = _default_from_node(default_node)
-        default_repr = _safe_unparse(default_node)
-        default_repr = default_repr[:120] if default_repr is not None else None
         ann_node = None
         # 注解按名字对应：从位置参数与 kwonly 两段里找同名的那个。
         for p in (getattr(fn.args, "posonlyargs", []) + fn.args.args + fn.args.kwonlyargs):
             if p.arg == name:
                 ann_node = p.annotation
                 break
-        entry = {
-            "name": name,
-            "phase": phase,
-            "required": default_node is None,
-            "default": default,
-            "default_repr": default_repr,
-            "kind": kind,
-            "annotation": _annotation_from_node(ann_node),
-            "name_hint": _hint_from_name(name),
-            "help": _extract_help(doc, name),
-        }
-        ann = entry.get("annotation") or {}
-        if ann.get("literal_choices"):
-            entry["upstream_choices"] = ann["literal_choices"]
-        out.append(entry)
+        entry = _entry_for(name, phase, default_node, doc, skip, ann_node=ann_node)
+        if entry is not None:
+            out.append(entry)
     return out, None
 
 
@@ -542,6 +624,10 @@ def _reflect_static(spec):
                 if slot:
                     bind_candidates.append({"name": p.arg, "target": p.arg,
                                             "phase": "call", "bind_slot": slot})
+            for cand in _packed_bind_candidates(method_node, "call"):
+                if not any(c["name"] == cand["name"] and c["phase"] == cand["phase"]
+                           for c in bind_candidates):
+                    bind_candidates.append(cand)
     else:
         warnings.append("没给 method：只反射了加载期")
         partial = True
