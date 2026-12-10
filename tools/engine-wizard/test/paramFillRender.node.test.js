@@ -181,7 +181,7 @@ test('人挑过类型的行不参与补齐，也不出现在数量里', async ()
 
 test('左栏列出的参数可以一次全部加入，不必逐条拖', async () => {
   await show([], SCANNED)
-  const btn = buttons(`把列出的 ${SCANNED.length} 个一起加入`)
+  const btn = buttons(`加入全部 ${SCANNED.length} 个参数`)
   assert.strictEqual(btn.length, 1, '空名片 + 左栏有参数时该给出一次性入口')
   Simulate.click(btn[0])
   await settle()
@@ -194,9 +194,9 @@ test('左栏列出的参数可以一次全部加入，不必逐条拖', async ()
 
 test('已经在名片里的参数不再出现在「一起加入」的数量里', async () => {
   await show([{ name: 'guidance-scale', type: 'number', tier: 'common', label: { en: 'guidance-scale' } }], SCANNED)
-  assert.strictEqual(buttons(`把列出的 ${SCANNED.length} 个一起加入`).length, 0,
+  assert.strictEqual(buttons(`加入全部 ${SCANNED.length} 个参数`).length, 0,
     '四条里已有一条在名片里，按钮不该还写着 4')
-  assert.strictEqual(buttons(`把列出的 ${SCANNED.length - 1} 个一起加入`).length, 1)
+  assert.strictEqual(buttons(`加入全部 ${SCANNED.length - 1} 个参数`).length, 1)
 })
 
 test('整段「合成参数」可以收起：收起后落点与参数行都不在', async () => {

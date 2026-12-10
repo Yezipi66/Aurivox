@@ -452,6 +452,7 @@ export default function ManifestPage ({
                 autofill={autofill} selectedParam={selected}
                 entryCandidates={scan && scan.entry_candidates}
                 pythonEntries={scan && scan.python_entries}
+                bindCandidates={scan && scan.bind_candidates}
                 positionals={scan && scan.positionals}
                 scanned={shapeSource}
                 poolParams={params}

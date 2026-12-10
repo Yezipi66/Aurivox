@@ -33,7 +33,7 @@ import { withArgKey } from './paramFields'
  */
 export default function ParamDropZone ({
   manifest, onChange, params, selectedParam, spec, ParamRow,
-  guessed, onParamDropped, onTypeConfirmed, scanned, poolParams, children,
+  guessed, onParamDropped, onTypeConfirmed, scanned, bindCandidates, poolParams, children,
 }) {
   const { t } = useT()
   const [over, setOver] = React.useState(false)
@@ -56,9 +56,15 @@ export default function ParamDropZone ({
   //   这三处用的是同一条判据，左栏把卡片弱化用的也是它。
   const addable = []
   const seen = new Set()
+  const bindNames = new Set()
+  for (const c of (Array.isArray(bindCandidates) ? bindCandidates : [])) {
+    if (c && c.name) bindNames.add(c.name)
+    if (c && c.target) bindNames.add(c.target)
+  }
   for (const p of (Array.isArray(poolParams) ? poolParams : [])) {
     const name = paramNameOf(p)
     if (!name || seen.has(name)) continue
+    if (bindNames.has(name) || bindNames.has(p.target)) continue
     if (isParamTaken(manifest, p)) continue
     seen.add(name)
     addable.push(p)
@@ -199,9 +205,9 @@ export default function ParamDropZone ({
                   加的结果与逐个拖入完全一致；名片里已有的行不动。 */}
               {addable.length > 0 && (
                 <button className="btn btn-sm" type="button" onClick={addAll}
-                  title={t('Add every parameter the left column lists for this entry in one go. Types, English names and switches are filled in exactly as a single drop does; rows you already have stay as they are.',
-                    '把左栏为这个入口列出的参数一次全部加进来。类型、英文名与命令行开关的填法和单个拖入完全一致；已有的行保持原样。')}>
-                  {t(`Add all listed (${addable.length})`, `把列出的 ${addable.length} 个一起加入`)}
+                  title={t('Add every parameter currently listed in the left column. Types, English names and switches are filled in the same way as a single drop; existing rows stay unchanged.',
+                    '将左栏当前列出的参数全部加入合成参数。类型、英文名与命令行开关的填法与单个拖入一致；已有行保持不变。')}>
+                  {t(`Add all ${addable.length} parameters`, `加入全部 ${addable.length} 个参数`)}
                 </button>
               )}
               {/* 手敲开关的行没有类型可依，扫描结果里有：一次补齐，不必回去逐行挑一遍。 */}
