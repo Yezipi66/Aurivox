@@ -422,7 +422,7 @@ export default function App () {
             </div>
             <div style={shown('models')}>
               {mounted('models') && (<StepModels state={wz} onChange={reloadFacts}
-                prep={prep} active={page === 'models'}
+                prep={prep}
                 onFixId={(id) => setWz((w) => (w.id === id ? w : { ...w, id }))}
                 weightsPath={facts.checkpoints_path}
                 probe={prep.probe || null} />)}

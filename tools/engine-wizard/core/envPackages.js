@@ -5,9 +5,8 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
-const { engineVenvPythonAbs, withTargetPython } = require('./envDetect')
-const { childEnvFor, resolveUv } = require('./envInstall')
-const { normalizeExtraPackages } = require('./extraPackages')
+const { engineVenvPythonAbs } = require('./envDetect')
+const { childEnvFor } = require('./envInstall')
 
 const SCRIPT = path.join(__dirname, '..', 'py', 'env_packages.py')
 
@@ -16,20 +15,7 @@ function envPythonFor (root, id) {
   return py && fs.existsSync(py) ? py : null
 }
 
-function buildInstallArgv (uvArgv, py, specs) {
-  const argv = (uvArgv || []).slice()
-  if (!argv.length) return argv
-  if (argv[0] === 'uv') return withTargetPython([...argv, 'pip', 'install', ...specs], py)
-  // resolveUv 从平台 venv 找到 uv 时给的是 <python> -m uv；这条形态自己插 -p。
-  const base = [...argv, 'pip', 'install']
-  const at = base.indexOf('install')
-  if (py && !base.includes('-p') && !base.includes('--python')) {
-    base.splice(at + 1, 0, '-p', py)
-  }
-  return [...base, ...specs]
-}
-
-function runJson (argv, root, timeoutMs, expectJson = true) {
+function runJson (argv, root, timeoutMs) {
   return new Promise((resolve) => {
     const child = spawn(argv[0], argv.slice(1), {
       cwd: root,
@@ -60,10 +46,6 @@ function runJson (argv, root, timeoutMs, expectJson = true) {
           stdout, stderr })
         return
       }
-      if (!expectJson) {
-        finish({ ok: true, code: 'OK', stdout, stderr })
-        return
-      }
       const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop() || ''
       let parsed
       try { parsed = JSON.parse(line) } catch (e) {
@@ -91,27 +73,6 @@ async function listEnvironmentPackages (root, id) {
   return runJson([py, SCRIPT], root, 60000)
 }
 
-async function installPackage (root, id, input) {
-  const py = envPythonFor(root, id)
-  if (!py) return { ok: false, code: 'NO_ENV',
-    error: `This engine has no environment at engines/${id}/.venv.`,
-    errorZh: `这台引擎还没有环境：engines/${id}/.venv。` }
-  const norm = normalizeExtraPackages([{
-    name: (input && input.name) || '',
-    version: (input && input.version) || '',
-  }])
-  if (norm.rejected.length) return { ok: false, code: 'BAD_PACKAGE',
-    error: norm.rejected[0].why, errorZh: norm.rejected[0].whyZh }
-  if (!norm.specs.length) return { ok: false, code: 'BAD_PACKAGE',
-    error: 'A package name is required.', errorZh: '请填写包名。' }
-  const uv = resolveUv(root)
-  if (!uv.ok) return { ok: false, code: 'NO_UV',
-    error: uv.why, errorZh: uv.whyZh || uv.why }
-  const argv = buildInstallArgv(uv.argv, py, norm.specs)
-  const r = await runJson(argv, root, 10 * 60 * 1000, false)
-  return { ...r, spec: norm.specs[0], argv }
-}
-
 module.exports = {
-  SCRIPT, envPythonFor, buildInstallArgv, listEnvironmentPackages, installPackage,
+  SCRIPT, envPythonFor, listEnvironmentPackages,
 }
