@@ -406,7 +406,7 @@ export default function App () {
             </div>
             <div style={shown('env')}>
               {mounted('env') && (<StepDeps state={{ ...wz, manifest: manifest || {} }}
-                prep={prep}
+                prep={prep} active={page === 'env'}
                 onFixId={(id) => setWz((w) => (w.id === id ? w : { ...w, id }))}
                 onReload={() => reloadFacts()}
                 // 完成状态只认真实产物（done.env，GET /wizard/install-state 判出来的），
@@ -422,7 +422,7 @@ export default function App () {
             </div>
             <div style={shown('models')}>
               {mounted('models') && (<StepModels state={wz} onChange={reloadFacts}
-                prep={prep}
+                prep={prep} active={page === 'models'}
                 onFixId={(id) => setWz((w) => (w.id === id ? w : { ...w, id }))}
                 weightsPath={facts.checkpoints_path}
                 probe={prep.probe || null} />)}

@@ -59,7 +59,8 @@ function validatePlugin () {
   const HANDLERS = [
     handleSpec, handleRead,
     wb.handleState, wb.handleResolve, wb.handleProbe, wb.handleDeps, wb.handleHardware,
-    wb.handleClone, wb.handleCloneCancel, wb.handleCloneRemove, wb.handleEnvCancel, wb.handleEnv, wb.handleModels,
+    wb.handleClone, wb.handleCloneCancel, wb.handleCloneRemove, wb.handleEnvCancel,
+    wb.handleEnvPackages, wb.handleEnvInstallPackage, wb.handleEnv, wb.handleModels,
     wb.handleVerifyChecks, wb.handleVerifyAudioStream, wb.handleVerifyAudio,
     wb.handleVerifyMeasureProgress, wb.handleVerifyMeasureCancel,
     wb.handleVerifyMeasure, wb.handleVerifyRef, wb.handleVerifyRefs, wb.handleVerifyRefFile,

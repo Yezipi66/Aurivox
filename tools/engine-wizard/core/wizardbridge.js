@@ -24,7 +24,9 @@ const { deviceOptions } = require('../../../lib/engines/deviceValue')
 const { fromV011 } = require('../../../lib/engines/contract')
 const { checks: verifyChecks, runChecks, runAudioCheck, persistAcceptance } = require('./verify')
 const { reflectAndBuildAsync } = require('./paramsFromReflect')
-const { engineDirForRead } = require('./wizardRoot')
+const { engineDirForRead, engineRoot } = require('./wizardRoot')
+const { validateId } = require('./save')
+const { listEnvironmentPackages, installPackage } = require('./envPackages')
 const https = require('node:https')
 
 /**
@@ -1033,6 +1035,40 @@ function handleCloneCancel (req, res) {
   return true
 }
 
+// GET /wizard/env/packages：列出这台引擎环境里已安装的包与依赖关系。
+function handleEnvPackages (req, res) {
+  if (req.method !== 'GET') return false
+  if (!req.url || !req.url.startsWith('/wizard/env/packages')) return false
+  const url = new URL(req.url, 'http://localhost')
+  const id = url.searchParams.get('id')
+  const badId = validateId(id)
+  if (badId) { json(res, 400, { ok: false, code: 'BAD_ID', error: badId }); return true }
+  const root = url.searchParams.get('root') || projectRoot()
+  listEnvironmentPackages(engineRoot(id, { from: root }), id)
+    .then((r) => json(res, r.ok ? 200 : 400, r))
+    .catch((e) => json(res, 500, { ok: false, code: 'LIST_FAILED', error: e.message }))
+  return true
+}
+
+// POST /wizard/env/install-package：只装一个已校验的包名/版本，不执行通用命令。
+function handleEnvInstallPackage (req, res) {
+  if (req.method !== 'POST') return false
+  if (!req.url || !req.url.startsWith('/wizard/env/install-package')) return false
+  readBody(req, respondSafely(res, async (err, body) => {
+    if (err) { json(res, 400, { ok: false, code: 'BAD_JSON', error: err.message }); return }
+    const id = body && body.id
+    const badId = validateId(id)
+    if (badId) { json(res, 400, { ok: false, code: 'BAD_ID', error: badId }); return }
+    const root = (body && body.root) || projectRoot()
+    const r = await installPackage(engineRoot(id, { from: root }), id, {
+      name: (body && body.name) || '',
+      version: (body && body.version) || '',
+    })
+    json(res, r.ok ? 200 : 400, r)
+  }))
+  return true
+}
+
 // 正在进行的装依赖（id → AbortController），供取消端点使用。与 cloneAbortControllers
 //   同一形状：装依赖可能跑几十分钟，取消按钮必须能杀掉那个进程，而不只是断掉前端的流。
 const envAbortControllers = new Map()
@@ -1042,6 +1078,8 @@ function handleEnv (req, res) {
   if (req.method !== 'POST') return false
   if (!req.url || !req.url.startsWith('/wizard/env')) return false
   if (req.url.startsWith('/wizard/env/cancel')) return false
+  if (req.url.startsWith('/wizard/env/packages')) return false
+  if (req.url.startsWith('/wizard/env/install-package')) return false
   readBody(req, (err, body) => {
     if (err) { json(res, 400, { ok: false, code: 'BAD_JSON', error: err.message }); return }
     const input = {
@@ -3998,6 +4036,7 @@ module.exports = {
   handleVerifyChecks, handleVerifyAudioStream, handleVerifyMeasure, handleVerifyMeasureProgress, handleVerifyMeasureCancel, handleVerifyRef, handleVerifyRefs, handleVerifyRefFile, handleRefUpload, handleVerify, handleVerifyAudio, handleProfile, handleParams, handleCliArgs,
   handleDiscover,
   handleInstallState, handleResetProgress, handleCloneCancel, handleCloneRemove, handleEnvCancel,
+  handleEnvPackages, handleEnvInstallPackage,
   // 这两个导出给测试：第 3 步「上游自己的下载方式」全靠它们，
   //   让守卫测试能直接验证「拆成三段 + 不猜」。
   extractDownloadCommands, extractRepoLinks, parseDownloadCmd, snapshotSourceOf,

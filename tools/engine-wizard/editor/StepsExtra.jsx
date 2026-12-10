@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../../../web/src/components/common/Dialogs'
 import Select from '../../../web/src/components/common/Select'
 import { BOX } from './boxStyle.js'
 import FolderBrowser from './FolderBrowser.jsx'
+import EnvPackagesPanel from './EnvPackagesPanel.jsx'
 
 // 第 3 步（下载模型）：列出远端仓库的文件清单，逐个下载，并显示每个文件在盘上的状态。
 // 清单来自上游仓库 API 与第 1 步探测到的仓库地址，不依赖 manifest。
@@ -44,7 +45,7 @@ const formatElapsed = (s) => {
   return h ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`
 }
 
-export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath }) {
+export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath, active = true }) {
   const { t, lang } = useT()
   const [r, setR] = React.useState(null)
   const [err, setErr] = React.useState(null)
@@ -1061,6 +1062,8 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
             '请先填写链接，需要下载的模型从上游 README 中提取。')}
         </div>
       )}
+
+      <EnvPackagesPanel id={id} active={active} compact />
 
       {/* 权重来源：三种入口同属一步动作，放在一个框里切换。
           引擎自带入口执行外部命令、落点由引擎决定；模型仓库与文件直链都把文件加入下方清单。 */}

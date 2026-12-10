@@ -8,6 +8,7 @@ import { UndoClone } from './UndoClone'
 import { loadSession, saveSession } from './useInstallSession'
 import Select from '../../../web/src/components/common/Select'
 import { BOX, BOX_GAP } from './boxStyle'
+import EnvPackagesPanel from './EnvPackagesPanel'
 
 // 向导第 2 步：给这台引擎装 Python 依赖。
 // 本机检测、装法与将要执行的命令都来自 /wizard/env 的计划（execute:false）；
@@ -144,7 +145,7 @@ export {
   declaredVersion, splitSpec, finalSpec, choiceLines,
 }
 
-export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, onNext, done }) {
+export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, onNext, done, active = true }) {
   const { t, lang } = useT()
   const engineId = state.id
   const url = state.repoUrl || ''
@@ -744,6 +745,8 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
 
             </div>
           </div>
+
+          <EnvPackagesPanel id={targetId} active={active} />
 
           {/* 框二：安装命令。展示「安装会执行的核心命令」（创建环境 / 装依赖 / 装 Torch），
               每步带一句注释；下面是真跑时的逐条结果，再下面是总览与提示。
