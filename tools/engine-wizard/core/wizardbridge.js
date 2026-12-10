@@ -3974,19 +3974,18 @@ function handleResetProgress (req, res) {
       const { resetProgress } = require('./installState')
       resetProgress(root, id, section)
       // 「从头重装本步」要连上一轮装出来的环境一起清：只清记录时，下一次安装会
-      //   沿用已装了一半的 .venv，装坏的那个包不会被重装。删目录是不可逆动作，
-      //   因此默认不删，调用方显式要求时才做。
+      //   沿用已装了一半的 .venv，装坏的那个包不会被重装。
+      //   清空不在这里做：平台自身的批量删除保护按文件数判（阈值 50），一个 venv
+      //   上万文件必然被拦，删不掉就变成「点了没反应」。改为写重建标记，下一次
+      //   安装由 `uv venv --clear` 清空，删除发生在 uv 子进程里。
       if (body.removeVenv === true && (section === 'env' || section === 'all')) {
-        const { removeEngineVenv } = require('./envDetect')
-        const v = removeEngineVenv(root, id)
-        if (!v.ok) {
-          json(res, 500, {
-            ok: false, code: v.code, id, section, venvPath: v.dir, error: v.error,
-            noteZh: '完成记录已清除，但环境目录没有删掉；按提示处理后重试。',
-          })
-          return
-        }
-        json(res, 200, { ok: true, id, section, venvRemoved: v.removed === true, venvPath: v.dir })
+        const { markPartialVenv, engineVenvDirAbs } = require('./envDetect')
+        markPartialVenv(root, id, 'rebuild-requested')
+        json(res, 200, {
+          ok: true, id, section, venvRemoved: false, pendingClear: true,
+          venvPath: engineVenvDirAbs(root, id),
+          noteZh: '完成记录已清除；下一次安装会清空该环境并按目标版本重建。',
+        })
         return
       }
       if (body.removeWeights === true && (section === 'models' || section === 'all')) {

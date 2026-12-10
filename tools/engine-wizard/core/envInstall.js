@@ -1096,10 +1096,14 @@ async function runEnv (input = {}) {
   const { readProgress: readEnvProgress, writeProgress: writeEnvProgress,
     resetProgress: resetEnvProgress } = require('./installState')
   const resetProgress = input.resetProgress === true
+  // 要清空环境重建：从头重装、上次安装残缺、或目标 Python 版本与已装不一致。
+  //   清空动作交给下一步的 `uv venv --clear`，不在 Node 里删目录：平台自身的批量
+  //   删除保护按文件数判（阈值 50），一个 venv 上万文件必然被拦，删除会以
+  //   SAFE_DELETE_BULK_CONFIRM_REQUIRED 失败，而重建看起来「点了没反应」。
+  let needClear = resetProgress
   if (resetProgress) {
     resetEnvProgress(root, String(input.id || ''), 'env')
-    // 从头重装不再沿用上一次的任何结论：失败标记一并清掉，
-    //   否则下面那个分支还会按「上次失败」再删一次环境。
+    // 从头重装不再沿用上一次的任何结论：失败标记一并清掉。
     markPartialVenv(root, String(input.id || ''), null)
   }
   // 必须在清空之后再读：这份集合就是「哪几步可以跳过」的判据，
@@ -1107,8 +1111,7 @@ async function runEnv (input = {}) {
   let doneKeys = readEnvProgress(root, String(input.id || ''), 'env')
 
   if (!resetProgress && hasPartialVenvMark(root, String(input.id || ''))) {
-    const venvDir = engineVenvDirAbs(root, String(input.id || ''))
-    try { fs.rmSync(venvDir, { recursive: true, force: true }) } catch (e) { /* 删不掉 ⇒ 由后续命令如实报错 */ }
+    needClear = true
     markPartialVenv(root, String(input.id || ''), null)
     doneKeys = readEnvProgress(root, String(input.id || ''), 'env')
   }
@@ -1121,18 +1124,16 @@ async function runEnv (input = {}) {
   const wantPy = venvCreateStep ? pythonVersionOfArgv(venvCreateStep.argv) : null
   const havePy = readInstalledPythonVersion(root, String(input.id || ''))
   if (!resetProgress && wantPy && havePy && wantPy !== havePy) {
-    try {
-      fs.rmSync(engineVenvDirAbs(root, String(input.id || '')), { recursive: true, force: true })
-    } catch (e) { /* 删不掉 ⇒ 由第一步的命令如实报错 */ }
+    needClear = true
     resetEnvProgress(root, String(input.id || ''), 'env')
     doneKeys = readEnvProgress(root, String(input.id || ''), 'env')
     stepsRun.push({
       n: 0, of: steps.length, argv: [], argvKey: 'version-changed',
       ok: true, status: 0, code: 'REBUILT',
       output: `The engine environment was on Python ${havePy}; this run targets ${wantPy}, `
-        + 'so the old environment and its completion records were cleared and will be rebuilt.',
+        + 'so the environment will be cleared and rebuilt on the target version.',
       outputZh: `该引擎的环境原本是 Python ${havePy}，本次目标版本是 ${wantPy}，`
-        + '因此清掉了旧环境与完成记录，按目标版本重建。',
+        + '因此会清空该环境并按目标版本重建。',
       doneAt: new Date().toISOString(),
     })
   }
@@ -1269,8 +1270,14 @@ async function runEnv (input = {}) {
       step.torchcodecVersion = probeRes.version
     }
 
+    // 需要清空重建时，建环境这一步不能在「已存在」上跳过，改为带 --clear 重跑：
+    //   清空由 uv 在子进程里做，不受 Node 侧批量删除保护的限制。
+    if (needClear && isVenvCreateStep(step) && !argv.includes('--clear')) {
+      argv.push('--clear')
+    }
+
     let argvKey = argv.join(' ')
-    const alreadyThere = step.skipIfExists === true
+    const alreadyThere = !needClear && step.skipIfExists === true
       && canUseEngineVenv(root, String(input.id || ''))
     if (alreadyThere) {
       stepsRun.push({

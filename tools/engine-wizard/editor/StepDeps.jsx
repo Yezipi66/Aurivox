@@ -312,12 +312,10 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
       })
       const j = await r.json().catch(() => null)
       if (j && j.ok) {
-        setResetNote(j.venvRemoved
-          ? t('Cleared the record and removed engines/' + targetId + '/.venv. '
-            + 'Press Install to rebuild from a clean environment.',
-            '已清除完成记录并删除 engines/' + targetId + '/.venv，点「安装」从干净环境重装。')
-          : t('Cleared the record. There was no .venv on disk, so nothing was removed.',
-            '已清除完成记录；磁盘上没有 .venv，没有目录被删。'))
+        setResetNote(t('Cleared the record. The next install clears engines/' + targetId + '/.venv '
+          + 'and rebuilds it on the selected Python version. Source code and cached wheels are kept.',
+          '已清除完成记录；下一次安装会清空 engines/' + targetId + '/.venv，'
+          + '按所选 Python 版本重建。源码与已下载的依赖包保留。'))
         if (onReload) onReload()
       } else {
         setResetNote(t((j && j.error) || 'Reset failed; the record is unchanged.',
@@ -1149,11 +1147,11 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
         danger
         busy={resetBusy}
         title={t('Reinstall this step from the start?', '从头重装本步？')}
-        message={t('This clears the record of finished steps in this step and deletes '
-          + 'engines/' + targetId + '/.venv, so the next install builds the environment from scratch. '
+        message={t('This clears the record of finished steps in this step. The next install '
+          + 'clears engines/' + targetId + '/.venv and rebuilds the environment from scratch. '
           + 'Source code and cached wheels are kept.',
-          '这会清除本步的完成记录，并删除 engines/' + targetId + '/.venv，'
-          + '下一次安装从干净的环境重装。源码与已下载的依赖包保留。')}
+          '这会清除本步的完成记录；下一次安装会清空 engines/' + targetId + '/.venv，'
+          + '从干净的环境重装。源码与已下载的依赖包保留。')}
         confirmLabel={t('Delete and reinstall', '删除环境并重装')}
         onCancel={() => { if (!resetBusy) setAskReset(false) }}
         onConfirm={doResetStep}

@@ -1064,14 +1064,16 @@ test('目标 Python 版本与已装版本不同：清掉旧环境与完成记录
     probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
   })
   assert.strictEqual(r.ok, true, r.error)
-  assert.ok(!fs.existsSync(path.join(dir, '.venv')),
-    '换版本必须重建：uv venv 在已存在的目录上是空转，旧环境留着就会显示 3.11、实际仍是 3.10')
+  assert.ok(fs.existsSync(path.join(dir, '.venv')),
+    '目录不能由 Node 删：平台自身的批量删除保护会拦下上万文件的删除')
   const rebuilt = (r.stepsRun || []).find((s) => s.code === 'REBUILT')
   assert.ok(rebuilt, '重建这个动作要在步骤里写出来，不能让界面看起来什么都没发生')
   assert.match(rebuilt.outputZh, /3\.10/)
   assert.match(rebuilt.outputZh, /3\.11/)
   const venvStep = ran.find((a) => a.includes('venv'))
   assert.ok(venvStep && venvStep.includes('3.11'), `第一步要按目标版本建：${String(venvStep)}`)
+  assert.ok(venvStep.includes('--clear'),
+    `换版本必须清空旧环境，清空交给 uv：${venvStep.join(' ')}`)
 })
 
 test('目标版本与已装版本相同：不动已有环境', async () => {
