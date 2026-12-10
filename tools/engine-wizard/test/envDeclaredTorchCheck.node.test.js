@@ -204,3 +204,22 @@ test('装上的 torchaudio 是 2.9：照常补装，并带上目标解释器', a
   assert.ok(pAt > 0, `补装必须指定目标解释器：${codec.argv.join(' ')}`)
   assert.match(codec.argv[pAt + 1], /engines[\\/]newta[\\/]\.venv[\\/]Scripts[\\/]python\.exe$/)
 })
+
+test('包装上了但 import 失败：结论是「加载失败」，不许再叫使用者补装', async () => {
+  const { root } = mkEngine('abimiss', 'torch\n')
+  const r = await envMod.runEnv({
+    id: 'abimiss', root, execute: true, manifest: {},
+    runStep: okStep,
+    probeImport: (rt, id, mod) => (mod === 'torch'
+      ? { ok: false, mod, code: 'IMPORT_FAILED',
+        detail: 'OSError: Could not load libtorchcodec.' }
+      : { ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.strictEqual(r.ok, false)
+  assert.strictEqual(r.code, 'ENGINE_ENV_IMPORT_FAILED',
+    '装上了但加载不了，与「没装上」是两件事，处置也不同')
+  assert.match(r.errorZh, /已经装进/)
+  assert.ok(!/装到了别处/.test(r.errorZh),
+    '装载失败时再建议补装一次，只会让人反复重装同一个包')
+  assert.match(r.errorZh, /Could not load libtorchcodec/)
+})

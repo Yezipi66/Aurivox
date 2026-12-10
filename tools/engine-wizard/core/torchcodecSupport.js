@@ -61,16 +61,19 @@ function parseResolvedVersion (text) {
 // 渠道探测：按候选顺序逐个试，第一个能解析出 torchcodec 的渠道胜出。
 //   候选由调用方给出（torch 当前索引在前、PyPI 兜底在后）；uvPrefix 指向已解析的
 //   uv 可执行文件（不传就用 PATH 上的 uv）；全部失败时报错必须带上探测过哪些渠道。
-// @param {{candidates: Array<{channel:string, args?:string[]}>, exec?:Function, uvPrefix?:string[], timeoutMs?:number}} input
+// @param {{candidates: Array<{channel:string, args?:string[]}>, exec?:Function, uvPrefix?:string[], python?:string, timeoutMs?:number}} input
+//   python：目标解释器。探测必须按它解析，否则拿到的是平台环境的结论：
+//   同一份索引对 3.13 有 win_amd64 轮子、对 3.10 没有，探测说「能装」而装的时候必然失败。
 // @returns {{ok:true, channel:string, version:string|null}
 //   | {ok:false, probed:Array<{channel:string, detail:string}>}}
 function probeTorchcodecChannels (input = {}) {
   const exec = typeof input.exec === 'function' ? input.exec : defaultProbeExec
   const uvPrefix = Array.isArray(input.uvPrefix) && input.uvPrefix.length ? input.uvPrefix : ['uv']
+  const target = input.python ? ['-p', input.python] : []
   const candidates = Array.isArray(input.candidates) ? input.candidates : []
   const probed = []
   for (const c of candidates) {
-    const args = [...uvPrefix, 'pip', 'install', '--dry-run', 'torchcodec', ...(c.args || [])]
+    const args = [...uvPrefix, 'pip', 'install', '--dry-run', ...target, 'torchcodec', ...(c.args || [])]
     let r
     try {
       r = exec(args, input.timeoutMs)
@@ -80,7 +83,9 @@ function probeTorchcodecChannels (input = {}) {
     }
     const ok = r && r.status === 0
     if (ok) {
-      return { ok: true, channel: c.channel, version: parseResolvedVersion(r.stdout) }
+      // uv 把「Would install ...」写在 stderr，两路都要看，否则版本永远记成未知。
+      const version = parseResolvedVersion(r.stdout) || parseResolvedVersion(r.stderr)
+      return { ok: true, channel: c.channel, version }
     }
     const detail = ((r && (r.stderr || r.stdout)) || '').trim().split(/\r?\n/).slice(-3).join(' | ')
     probed.push({ channel: c.channel, detail: detail || `exit ${r ? r.status : 'unknown'}` })

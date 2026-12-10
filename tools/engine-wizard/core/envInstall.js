@@ -660,6 +660,11 @@ function verifyEngineEnvImports (root, id, steps, alt, opts = {}) {
   return { checked: true, mods: list, missing, results }
 }
 
+// 正则转义：模块名拼进 RegExp 之前必须先处理，否则带点的名字会匹配到别的东西。
+function escapeReg (s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 // 在该引擎自己的环境里 import 一个模块，返回 { ok, mod, code, detail }。
 function probeImportInEngineVenv (root, id, mod, timeoutMs) {
   const py = engineVenvPythonAbs(root, id)
@@ -683,8 +688,11 @@ function probeImportInEngineVenv (root, id, mod, timeoutMs) {
   }
   if (r.error) return { ok: false, mod, code: 'PROBE_FAILED', detail: r.error.message }
   if (r.status !== 0) {
-    return { ok: false, mod, code: 'MODULE_NOT_FOUND',
-      detail: (r.stderr || r.stdout || '').trim().slice(0, 600) }
+    const detail = (r.stderr || r.stdout || '').trim().slice(0, 600)
+    // 两种失败要分开：根本没装（含装到了别处）与装上了但 import 不了（ABI 不匹配、
+    //   原生库缺依赖）。前者的处置是补装，后者补装一次也不会变好。
+    const absent = new RegExp(`ModuleNotFoundError: No module named '${escapeReg(mod)}'`).test(detail)
+    return { ok: false, mod, code: absent ? 'MODULE_NOT_FOUND' : 'IMPORT_FAILED', detail }
   }
   return { ok: true, mod, code: 'OK', detail: '' }
 }
@@ -1123,7 +1131,8 @@ async function runEnv (input = {}) {
         ? input.probeTorchcodec({ candidates, uvPrefix })
         : (input.runStep && input.runStep !== runOne
           ? { ok: true, channel: step.torchcodec.override || 'torch-index', version: null }
-          : probeTorchcodecChannels({ candidates, uvPrefix }))
+          : probeTorchcodecChannels({ candidates, uvPrefix,
+            python: engineVenvPythonAbs(root, String(input.id || '')) }))
       if (!probeRes.ok) {
         const fail = probeFailureResult(probeRes.probed)
         return {
@@ -1381,6 +1390,39 @@ async function runEnv (input = {}) {
         ...(codecSkipped ? ['torchcodec'] : []),
       ] })
   if (v.checked && v.missing.length > 0) {
+    // 装上了却 import 不了：补装一次也不会变好，要把「不是缺件」这件事说清楚，
+    //   否则用户会照着「装到别处」的提示反复重装同一个包。
+    const importFailed = (v.results || []).filter((r) => !r.ok && r.code === 'IMPORT_FAILED')
+    if (importFailed.length > 0) {
+      const names = importFailed.map((r) => r.mod)
+      const detail = importFailed
+        .map((r) => `  ${r.mod}: ${String(r.detail || '').split(/\r?\n/).slice(-3).join(' ')}`)
+        .join('\n')
+      return {
+        ...plan,
+        ok: false,
+        code: 'ENGINE_ENV_IMPORT_FAILED',
+        envCheck: v,
+        stepsRun,
+        failedAt: null,
+        importFailures: importFailed,
+        error: `${names.join(', ')} is installed in this engine's environment but cannot be `
+          + 'imported.\n'
+          + 'The wheel is present; what fails is loading it. Typical causes are an ABI '
+          + 'mismatch with the torch build, missing native dependencies such as the '
+          + 'FFmpeg shared libraries, or a wheel for another Python version.\n'
+          + `Last lines of the import error:\n${detail}\n`
+          + 'Installing it again will not change this; pick a build that matches this '
+          + 'environment instead.',
+        errorZh: `${names.join('、')} 已经装进该引擎的环境，但 import 不起来。\n`
+          + '包是在的，失败的是加载它。常见原因是与 torch 的 ABI 不匹配、'
+          + '缺少原生依赖（例如 FFmpeg 共享库），或者轮子对应的 Python 版本不同。\n'
+          + `import 报错的最后几行：\n${detail}\n`
+          + '再装一次不会改变结论，应当换成与这个环境匹配的那一版。',
+        note: 'The install finished and the package is present, but importing it fails.',
+        noteZh: '安装已执行完毕、包也确实在环境里，但 import 失败。',
+      }
+    }
     return {
       ...plan,
       ok: false,
