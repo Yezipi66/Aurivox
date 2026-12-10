@@ -1081,9 +1081,9 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
             alignItems: 'center',
             justifyContent: 'flex-end',
           }}>
-            {/* 从头重装本步：只清「哪些步骤算做完了」这份记录
-                （.wizard-install.json 的 env 段），
-                不删引擎目录里的源码，也不删已装依赖。 */}
+            {/* 从头重装本步：清掉「哪些步骤算做完了」的记录，并删掉
+                engines/<id>/.venv；源码与已下载的依赖包保留。
+                只清记录是不够的：下一次安装会沿用装了一半的环境。 */}
             {!busy && (
               <button className="btn btn-sm btn-danger" type="button"
                 onClick={() => setAskReset(true)}>
