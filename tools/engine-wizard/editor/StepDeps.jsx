@@ -1415,7 +1415,7 @@ function ExtraPackages ({ rows, onChange, report, t, disabled }) {
   const rejected = (report && report.rejected) || []
   return (
     <div className="field" style={{ margin: 0 }}>
-      <label className="field-label">{t('Extra packages', '额外安装的包')}</label>
+      <label className="field-label">{t('Extra packages for this install', '本次安装额外加入的包')}</label>
       {list.map((r, i) => (
         <div key={i} className="pkg-row" style={{ display: 'flex', gap: 'var(--sp-6)', alignItems: 'center' }}>
           <input className="control" type="text" value={r.name || ''}
@@ -1450,8 +1450,8 @@ function ExtraPackages ({ rows, onChange, report, t, disabled }) {
         </p>
       )}
       <p className="field-hint" style={{ marginTop: 'var(--sp-6)' }}>
-        {t('Installed last, into this engine\'s own environment. If a name is wrong, uv reports it in the result below.',
-          '最后安装，装进这台引擎自己的环境。包名写错时，uv 的报错会显示在下面的执行结果里。')}
+        {t('Included in this install plan after the upstream dependencies. To add a package to an existing environment, use the dependency tree in step 3.',
+          '随本次安装计划追加在上游依赖之后。已安装环境需要补包时，请使用第三步依赖树中的补装入口。')}
       </p>
     </div>
   )

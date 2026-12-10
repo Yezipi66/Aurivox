@@ -1,20 +1,16 @@
-// 第 2/3 步共用的环境包面板：列出已安装的包与依赖关系，按需补装一个包。
+// 第 2/3 步的环境依赖树；第 3 步额外提供补装一个包的入口。
 import React from 'react'
 import { useT } from '../../../web/src/lib/i18n'
 import { BOX, BOX_GAP } from './boxStyle'
+import DependencyTree from './DependencyTree'
 
-function keyOf (name) {
-  return String(name || '').toLowerCase().replace(/[-_.]+/g, '-')
-}
-
-export default function EnvPackagesPanel ({ id, active = true, compact = false }) {
+export default function EnvPackagesPanel ({ id, active = true, compact = false, showInstall = false }) {
   const { t } = useT()
-  const [open, setOpen] = React.useState(false)
+  const [open, setOpen] = React.useState(true)
   const [rows, setRows] = React.useState([])
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState(null)
-  const [filter, setFilter] = React.useState('')
-  const [expanded, setExpanded] = React.useState(() => new Set())
+  const [notice, setNotice] = React.useState(null)
   const [name, setName] = React.useState('')
   const [version, setVersion] = React.useState('')
   const [installing, setInstalling] = React.useState(false)
@@ -22,11 +18,20 @@ export default function EnvPackagesPanel ({ id, active = true, compact = false }
 
   const load = React.useCallback(async () => {
     if (!id) return
-    setLoading(true); setError(null)
+    setLoading(true); setError(null); setNotice(null)
     try {
       const r = await fetch(`/wizard/env/packages?id=${encodeURIComponent(id)}`)
       const j = await r.json().catch(() => null)
-      if (!j || !j.ok) { setError((j && (j.errorZh || j.error)) || t('Unable to read environment packages.', '无法读取环境包。')); return }
+      if (!j || !j.ok) {
+        if (j && j.code === 'NO_ENV') {
+          setRows([])
+          setNotice(t('The environment is not installed yet. Its dependency tree appears after this step completes.',
+            '环境尚未安装。完成本步后，这里会显示依赖树。'))
+          return
+        }
+        setError((j && (j.errorZh || j.error)) || t('Unable to read environment packages.', '无法读取环境包。'))
+        return
+      }
       setRows(Array.isArray(j.packages) ? j.packages : [])
     } catch (e) { setError(e.message) } finally { setLoading(false) }
   }, [id, t])
@@ -55,22 +60,10 @@ export default function EnvPackagesPanel ({ id, active = true, compact = false }
     } catch (e) { setError(e.message) } finally { setInstalling(false) }
   }
 
-  const toggle = (k) => setExpanded((cur) => {
-    const next = new Set(cur)
-    if (next.has(k)) next.delete(k)
-    else next.add(k)
-    return next
-  })
-
-  const q = filter.trim().toLowerCase()
-  const visible = rows.filter((p) => !q || String(p.name).toLowerCase().includes(q)
-    || (p.dependencies || []).some((d) => String(d.name).toLowerCase().includes(q)))
-  const topLevel = rows.filter((p) => !(p.required_by || []).length).length
-
   return (
     <div className="section">
       <div className="section-hdr">
-        <h2>{compact ? t('Install a package', '补装依赖包') : t('Environment packages', '环境包')}</h2>
+        <h2>{compact ? t('Dependency tree and install', '依赖树与补装') : t('Dependency tree', '依赖树')}</h2>
         <button type="button" className="btn btn-sm"
           onClick={() => setOpen((v) => !v)}
           disabled={!id}>
@@ -84,78 +77,16 @@ export default function EnvPackagesPanel ({ id, active = true, compact = false }
           )}
           {id && (
             <div style={{ ...BOX, marginTop: 0 }}>
-              <p className="field-hint" style={{ marginTop: 0 }}>
-                {t(`Installed ${rows.length} packages, including ${topLevel} top-level packages.`,
-                  `已安装 ${rows.length} 个包，其中 ${topLevel} 个为顶层包。`)}
-              </p>
-              <div className="field" style={{ margin: 0 }}>
-                <label className="field-label">{t('Filter', '筛选')}</label>
-                <input className="control" type="text" value={filter}
-                  placeholder={t('Package name or dependency name', '包名或依赖名')}
-                  aria-label={t('Filter packages', '筛选包')}
-                  onChange={(e) => setFilter(e.target.value)} />
-              </div>
-              {loading && <p className="field-hint">{t('Reading the environment.', '正在读取环境。')}</p>}
+              {loading && <p className="field-hint" style={{ marginTop: 0 }}>{t('Reading the environment.', '正在读取环境。')}</p>}
+              {notice && <div className="msg msg-info" style={{ marginTop: 0 }}>{notice}</div>}
               {error && <div className="msg msg-danger">{error}</div>}
-              <div className="pf-chips" style={{ marginTop: 'var(--sp-8)' }}>
-                {visible.map((p) => {
-                  const k = keyOf(p.name)
-                  const isOpen = expanded.has(k)
-                  const deps = p.dependencies || []
-                  const used = p.required_by || []
-                  return (
-                    <div key={k} className="pkg-row" style={{ flexBasis: '100%' }}>
-                      <button type="button" className="btn btn-sm"
-                        onClick={() => toggle(k)}
-                        aria-expanded={isOpen}>
-                        {isOpen ? t('Collapse', '收起') : t('Expand', '展开')}
-                      </button>
-                      <span className="pf-chip"><code>{p.name} {p.version}</code></span>
-                      <span className="field-hint" style={{ marginTop: 0 }}>
-                        {used.length
-                          ? t(`Required by ${used.length} packages`, `被 ${used.length} 个包依赖`)
-                          : t('Top-level package', '顶层包')}
-                      </span>
-                      {isOpen && (
-                        <div style={{ marginTop: 'var(--sp-6)' }}>
-                          {deps.length
-                            ? deps.map((d, i) => (
-                              <div key={`${k}-dep-${i}`} className="pf-row">
-                                <span className="pf-key">{d.name}</span>
-                                <span className="pf-val">{d.constraint || t('No constraint', '无版本约束')}</span>
-                                <span className="field-hint" style={{ marginTop: 0 }}>
-                                  {d.installed_version
-                                    ? `${t('Installed', '已安装')} ${d.installed_version}`
-                                    : t('Not installed', '未安装')}
-                                </span>
-                              </div>
-                            ))
-                            : <p className="field-hint" style={{ marginTop: 0 }}>
-                              {t('No declared dependencies.', '未声明依赖。')}
-                            </p>}
-                          {used.length > 0 && (
-                            <div className="pf-row">
-                              <span className="pf-key">{t('Required by', '被依赖')}</span>
-                              <span className="pf-val">{used.join('、')}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-                {!visible.length && !loading && (
-                  <p className="field-hint" style={{ marginTop: 0 }}>
-                    {t('No package matches the filter.', '没有符合条件的包。')}
-                  </p>
-                )}
-              </div>
+              <DependencyTree packages={rows} />
             </div>
           )}
-          {id && (
+          {id && showInstall && !notice && (
             <div style={{ ...BOX, marginTop: BOX_GAP }}>
               <div className="field" style={{ margin: 0 }}>
-                <label className="field-label">{t('Install a package', '补装依赖包')}</label>
+                <label className="field-label">{t('Install an extra package', '补装依赖包')}</label>
                 <div className="pkg-row" style={{ display: 'flex', gap: 'var(--sp-6)' }}>
                   <input className="control" type="text" value={name}
                     placeholder={t('Package name', '包名')}

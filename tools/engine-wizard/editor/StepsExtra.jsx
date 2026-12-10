@@ -1063,7 +1063,7 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
         </div>
       )}
 
-      <EnvPackagesPanel id={id} active={active} compact />
+      <EnvPackagesPanel id={id} active={active} compact showInstall />
 
       {/* 权重来源：三种入口同属一步动作，放在一个框里切换。
           引擎自带入口执行外部命令、落点由引擎决定；模型仓库与文件直链都把文件加入下方清单。 */}
