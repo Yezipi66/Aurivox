@@ -30,9 +30,10 @@ function isCommentKey (key) {
  * @param {object} manifest 当前名片（上一台引擎的）
  * @param {string} nextId 要换成的引擎 id
  * @param {string} [nextLabel] 要换成的引擎 label（不给就用 id）
+ * @param {number} [contractVersion] 平台下发的契约版本（不传就不替名片定版本）
  * @returns {object} 清干净的新名片（原对象不动）
  */
-export function manifestForEngineSwitch (manifest, nextId, nextLabel) {
+export function manifestForEngineSwitch (manifest, nextId, nextLabel, contractVersion) {
   const src = manifest || {}
   const next = {}
   for (const k of Object.keys(src)) {
@@ -45,7 +46,9 @@ export function manifestForEngineSwitch (manifest, nextId, nextLabel) {
   // 不回退到 src.label：那一行是上一台的描述，
   //   留着就是一张「id 是新引擎、label 写着上一台」的名片。
   next.label = nextLabel || nextId
-  if (next.contract_version === undefined) next.contract_version = 2
+  if (next.contract_version === undefined && contractVersion !== undefined) {
+    next.contract_version = contractVersion
+  }
   return next
 }
 
@@ -53,11 +56,18 @@ export function manifestForEngineSwitch (manifest, nextId, nextLabel) {
  * 进第 4 步时名片还没定是哪一台：用全局目标（前三步那台）补上身份，不让人再选一次。
  *   名片已经有 id 就原样返回：那是人在第 4 步选过的，或从盘上读进来的，不替他改。
  *   目标为空也原样返回：没有可带的引擎。
+ *   contractVersion 由 /wizard/spec 异步下发，晚于名片创建，所以已有 id 时也要补空缺；
+ *   只补没有版本的，不覆盖人写的或盘上读来的。
  */
-export function manifestForTarget (manifest, targetId) {
+export function manifestForTarget (manifest, targetId, contractVersion) {
   if (!targetId) return manifest
-  if (manifest && manifest.id) return manifest
-  return manifestForEngineSwitch(manifest, targetId, targetId)
+  if (manifest && manifest.id) {
+    if (contractVersion !== undefined && manifest.contract_version === undefined) {
+      return { ...manifest, contract_version: contractVersion }
+    }
+    return manifest
+  }
+  return manifestForEngineSwitch(manifest, targetId, targetId, contractVersion)
 }
 
 /**

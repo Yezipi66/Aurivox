@@ -27,6 +27,7 @@ const BADGE_TONE = { ok: 'ok', warn: 'warn', muted: 'neutral' }
 /**
  * @param {object} manifest 当前名片
  * @param {Function} onChange 名片变化回调
+ * @param {number} [contractVersion] 平台下发的契约版本，新建空壳时填入
  * @param {object|null} facts install-state 给的完成状态
  * @param {Function} onScan 扫描参数（页面层持有扫描状态）
  * @param {boolean} scanBusy 扫描中
@@ -38,8 +39,8 @@ const BADGE_TONE = { ok: 'ok', warn: 'warn', muted: 'neutral' }
  * @param {Function} [onDirsReload] 保存后刷新目录清单（新名片让「尚无名片」标记消失）
  */
 export default function EngineIdentity ({
-  manifest, onChange, facts, onScan, scanBusy, scanned, diag, onSaved, onEngineTarget,
-  dirs, onDirsReload, viewSwitch,
+  manifest, onChange, contractVersion, facts, onScan, scanBusy, scanned, diag, onSaved,
+  onEngineTarget, dirs, onDirsReload, viewSwitch,
 }) {
   const { t } = useT()
   const { loadOne } = useInstalled()
@@ -80,7 +81,7 @@ export default function EngineIdentity ({
     setTriedSave(false)
     if (onEngineTarget) onEngineTarget(id || '')
     if (!id) return
-    onChange(manifestForEngineSwitch(manifest, id, id))
+    onChange(manifestForEngineSwitch(manifest, id, id, contractVersion))
   }
 
   const readManifest = async () => {

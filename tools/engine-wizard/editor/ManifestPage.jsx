@@ -294,7 +294,9 @@ export default function ManifestPage ({
             next.params = params
           }
           if (!next.label && id) next.label = id
-          if (next.contract_version === undefined) next.contract_version = 2
+          if (next.contract_version === undefined && spec?.contractVersion !== undefined) {
+            next.contract_version = spec.contractVersion
+          }
           // 顶层声明只补空缺：多权重位与输出格式是使用者可改的决定，
           //   已经写过的那份不拿扫描建议覆盖。
           const patch = merged.manifestPatch || {}
@@ -394,6 +396,7 @@ export default function ManifestPage ({
             {/* 身份条在最上面：选引擎、扫描或读取、路径、保存，一行说完。 */}
             <EngineIdentity
               manifest={manifest || {}} onChange={onManifest}
+              contractVersion={spec?.contractVersion}
               facts={engineState}
               onScan={doScan} scanBusy={busy} scanned={!!scan}
               diag={diag} onSaved={onSaved}

@@ -46,6 +46,13 @@ test('/wizard/spec 把平台的槽位原样送出来', () => {
     '/wizard/spec 的 bindSlots 与平台不一致')
 })
 
+test('/wizard/spec 下发的契约版本就是平台常量', () => {
+  // 新建名片时前端照它填 contract_version；前端手抄一个数字必然与平台漂移。
+  const { buildSpec } = require(SPEC)
+  const { CONTRACT_VERSION } = require(path.join(ROOT, 'lib/engines/contract'))
+  assert.strictEqual(buildSpec().contractVersion, CONTRACT_VERSION)
+})
+
 test('specbridge 直接取平台那份，不自己抄一份', () => {
   // 手抄的那份与平台不同步时，界面会给出平台根本不认的槽位。
   assert.ok(/require\(['"]\.\.\/\.\.\/\.\.\/lib\/engines\/hostProfile['"]\)/.test(specSrc),

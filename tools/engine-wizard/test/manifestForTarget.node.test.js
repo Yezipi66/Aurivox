@@ -35,6 +35,25 @@ test('没有目标引擎 ⇒ 原样返回', async () => {
 
 test('App 真的接上了：目标引擎一变就补名片身份', () => {
   const src = fs.readFileSync(path.join(editor, 'App.jsx'), 'utf8')
-  assert.ok(/setManifest\(\(cur\) => manifestForTarget\(cur, wz\.id\)\)/.test(src),
-    'App.jsx 没有用 manifestForTarget 给第 4 步带上目标引擎')
+  assert.ok(/setManifest\(\(cur\) => manifestForTarget\(cur, wz\.id, spec\?\.contractVersion\)\)/.test(src),
+    'App.jsx 没有用 manifestForTarget 给第 4 步带上目标引擎与平台契约版本')
+})
+
+test('契约版本用平台下发的那份，不写死；已有版本不覆盖', async () => {
+  const { CONTRACT_VERSION } = require(path.join(__dirname, '..', '..', '..', 'lib/engines/contract'))
+  const { manifestForTarget, manifestForEngineSwitch } = await load()
+  assert.strictEqual(manifestForEngineSwitch({}, 'x', 'x', CONTRACT_VERSION).contract_version,
+    CONTRACT_VERSION)
+  assert.strictEqual(manifestForTarget({}, 'x', CONTRACT_VERSION).contract_version,
+    CONTRACT_VERSION)
+
+  // spec 异步到达，名片此时已经有 id：只补空缺。
+  const withId = { id: 'piper', label: 'Piper' }
+  const stamped = manifestForTarget(withId, 'x', CONTRACT_VERSION)
+  assert.notStrictEqual(stamped, withId)
+  assert.strictEqual(stamped.contract_version, CONTRACT_VERSION)
+
+  const written = { id: 'piper', contract_version: 2 }
+  assert.strictEqual(manifestForTarget(written, 'x', CONTRACT_VERSION), written,
+    '人写的或盘上读来的契约版本不该被平台默认值盖掉')
 })
