@@ -1047,20 +1047,9 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
         </div>
       )}
 
-      {/* 下一步：只在这一步真正完成后出现（done 来自真实产物，不是本次会话结果），
-          与第 1 步同一个原则：跳转是使用者自己的决定，装完不自动跳。
-          放在结论条下面、安装区上面：既不挡着「还能重新跑」的操作，
-          也不用在装完之后非要滚到流程条顶部去点下一台。 */}
-      {done && !busy && onNext && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12, marginBottom: 12 }}>
-          <button className="btn btn-primary btn-sm" type="button" onClick={onNext}>
-            {t('Next', '下一步')}
-          </button>
-        </div>
-      )}
-
-      {/* 三个按钮一行，从左到右：从头重装本步、撤销克隆、安装（主操作靠最右）。
-          两个按钮的说明放在按钮行下方的分隔线里，竖排作引注。
+      {/* 四个按钮一行，从左到右：从头重装本步、撤销克隆、安装、下一步。
+          「下一步」只在真实产物判完成时出现（done 不是本次会话结果），装完不自动跳。
+          破坏性操作的说明放在按钮行下方的分隔线里，竖排作引注。
           RiskUnlock 自己就是「提示 + 勾选 + 按钮」三块，
             不能再把三块各自塞成并排的列（那会把提示拆成并排的两列）。 */}
       <RiskUnlock stepKey="env" unlocked={unlocked} onUnlock={setUnlocked}>
@@ -1102,6 +1091,13 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
               disabled={busy} onClick={onInstallClick}>
               {busy ? t('Installing…', '正在安装…') : t('Install', '安装')}
             </button>
+
+            {/* 下一步与三个操作按钮同一行，装完不必滚回流程条顶部。 */}
+            {done && !busy && onNext && (
+              <button className="btn btn-primary btn-sm" type="button" onClick={onNext}>
+                {t('Next', '下一步')}
+              </button>
+            )}
           </div>
 
           {/* 按钮的引注：分隔线之下。
@@ -1116,10 +1112,10 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
             }}>
               <div className="field-hint" style={{ maxWidth: 560 }}>
                 {t('Reinstall this step from the start: clears the record of finished steps '
-                  + 'in this step and deletes engines/<id>/.venv, so the next install builds the '
-                  + 'environment from scratch. Source code and cached wheels are kept.',
-                  '从头重装本步：清除本步的完成记录，并删除 engines/<id>/.venv，'
-                  + '下一次安装从干净的环境重装。源码与已下载的依赖包保留。')}
+                  + 'in this step; the next install clears engines/<id>/.venv and rebuilds it '
+                  + 'from scratch. Source code and cached wheels are kept.',
+                  '从头重装本步：清除本步的完成记录；下一次安装会清空 engines/<id>/.venv '
+                  + '并从干净的环境重装。源码与已下载的依赖包保留。')}
                 {resetNote && (
                   <div style={{ marginTop: 4 }}>{resetNote}</div>
                 )}
