@@ -6,8 +6,8 @@
 //   才能 import，读不到类就读不到参数。名片还没写、客户端的 CLI 又找不到时（纯库形态的
 //   引擎），入口那一格只能靠人背模块名。这里把候选摊开，只做静态文本扫描，不 import 任何东西。
 //
-// 判据与命令行那条线同一套：一个方法同时收文本、参考音频、输出落点、模型时，它像推理入口。
-//   只收文本而不收落点的，按工具函数处理，不列入候选。
+// 判据：收文本的方法都列入候选（文本是入口的必要条件）。收文本之外还有参考音频、
+//   输出落点或模型证据的是确定档，排在最前；只收文本的是次级档，排在后面供人挑选。
 // 平台不按类名或项目名挑：排序只按证据分与常见方法名的先后，结论由人来定。
 
 const fs = require('node:fs')
@@ -146,7 +146,7 @@ function packedDictKeys (body, params) {
  */
 function scanPythonEntries (dir, opts = {}) {
   if (!dir || !fs.existsSync(dir)) return []
-  const limit = Number.isFinite(opts.limit) ? opts.limit : 8
+  const limit = Number.isFinite(opts.limit) ? opts.limit : 20
   const srcIsPackage = fs.existsSync(path.join(dir, 'src', '__init__.py'))
   const out = []
 
@@ -169,7 +169,11 @@ function scanPythonEntries (dir, opts = {}) {
         const pseudo = (packedKeys || m.params).map((name) => ({ name }))
         const scored = scoreFile(file, pseudo)
         // 收文本是必要条件：不收文本的方法不可能是合成入口。
-        if (!scored.hasText || scored.score < 2) continue
+        //   门槛只留这一条：再要求「收文本之外的第二类证据」会把只收文本的入口
+        //   （如 tts_to_file(text, ...) 之外的单参数方法）整条挡掉，候选清单里
+        //   就只剩一条，人看不到也换不了。多给的候选按证据分档，确定档排在最前，
+        //   仅收文本的次级档排后面，由人判断哪一个才是入口。
+        if (!scored.hasText) continue
         out.push({
           file,
           module,
@@ -177,6 +181,9 @@ function scanPythonEntries (dir, opts = {}) {
           className: cls.name,
           method: m.name,
           score: scored.score + (METHOD_HINT_RE.test(m.name) ? 0.5 : 0),
+          // 确定档：收文本之外还有参考音频 / 输出落点 / 模型至少一类证据。
+          //   次级档：只收文本，可能是入口也可能是文本处理工具，排序靠后。
+          tier: scored.score >= 2 ? 'recommended' : 'source',
           flags: scored.flags,
           params: {
             text: scored.textNames,
