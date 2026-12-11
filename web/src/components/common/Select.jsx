@@ -11,6 +11,8 @@
 //   同样的展开菜单），只是把按钮换成输入框，选项回到「候选清单」的角色。
 //   菜单、定位与点外关闭与下拉共用；键盘也是同一份处理，按 editable 分叉。
 //   分叉只涉及「输入框要自己留着」的键：字符、空格、Home/End。
+//   展开时先显示全量并把当前值命中的那项置顶；只有展开后真的打了字才按字过滤。
+//   输入框的当前值是要改的对象，不是搜索串，不能拿它过滤掉其它候选。
 
 import {
   useState, useRef, useEffect, useCallback, useLayoutEffect,
@@ -66,17 +68,22 @@ export function Select({
   const current = isControlled ? value : internal
   const curNorm = norm(current)
 
-  // 可打字的菜单按当前打的字过滤：候选再多，打两三个字就该只剩匹配的那几条。
-  //   不打字（curNorm 为空）时不过滤，仍是全量清单，这是打开菜单先看一眼全貌的路。
-  //   按值与显示文字两处都匹配：候选的 value 常是模块名/文件路径，label 可能带后缀
-  //   （「(suggested)」之类），人记得哪一半都该搜得到。
-  const visibleOptions = (editable && curNorm)
-    ? options.filter((o) => {
-      const n = curNorm.toLowerCase()
-      return norm(o.value).toLowerCase().includes(n)
-        || nodeText(o.label).toLowerCase().includes(n)
-    })
-    : options
+  // 本次打开之后有没有真的打过字。editable 的输入框值有两重身份：打开前它是「要改的
+  //   当前值」，打开后打字它才成了「搜索串」。只用后者过滤：拿当前值过滤会把要改的那一项
+  //   之外的候选全滤掉，人看不到其它可选入口，也分不清当前值对不对。
+  const typedRef = useRef(false)
+  // 打开即全量，并把当前命中的那一项排到最前：最匹配的就是当前值对应的候选，
+  //   藏在中间要人逐行找。打字之后按字面顺序过滤，不再重排，否则每敲一个字顺序都在跳。
+  const query = typedRef.current ? curNorm : ''
+  const matchQuery = (o, n) => norm(o.value).toLowerCase().includes(n)
+    || nodeText(o.label).toLowerCase().includes(n)
+  const orderedOptions = (editable && !query) ? (() => {
+    const at = options.findIndex((o) => norm(o.value) === curNorm)
+    return at > 0 ? [options[at], ...options.slice(0, at), ...options.slice(at + 1)] : options
+  })() : options
+  const visibleOptions = (editable && query)
+    ? orderedOptions.filter((o) => matchQuery(o, query.toLowerCase()))
+    : orderedOptions
 
   const selectedIdx = options.findIndex((o) => norm(o.value) === curNorm)
   const selected = selectedIdx >= 0 ? options[selectedIdx] : null
@@ -153,6 +160,7 @@ export function Select({
     if (disabled) return
     computePos()
     navigatedRef.current = false
+    typedRef.current = false
     setHi(visSelectedIdx >= 0 ? visSelectedIdx : firstEnabled())
     setOpen(true)
   }, [disabled, computePos, visSelectedIdx]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -337,6 +345,7 @@ export function Select({
               // 打字之后，上一次方向键挪的高亮就不作数了：接下来的 Enter 要确认
               // 刚打的字，不能提交一个已经与当前输入脱节的候选项。
               navigatedRef.current = false
+              typedRef.current = true
               emit(e.target.value)
             }}
             onKeyDown={onKeyDown}
