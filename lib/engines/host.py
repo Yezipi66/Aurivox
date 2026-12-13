@@ -460,7 +460,7 @@ def _apply_hook(hook_cfg, bind_source):
 
 # call.bind 的槽位。与 lib/engines/hostProfile.js 的 BIND_SLOTS 同一张表，有测试盯着两边一致。
 #   定义在这里是因为下面那两处都要用它：按开关名发值（build_cli_argv）与按位置发值（占位符）。
-BIND_SLOTS = ("text", "ref_audio", "ref_text", "output_path")
+BIND_SLOTS = ("text", "phonemes", "ref_audio", "ref_text", "output_path")
 
 # 槽位占位符：命令行上没有开关名的位置参数，只能按位置给值。
 #   名字只有一个来源，就是上面列出的四个槽位：多写一份清单，迟早有一处改漏。
@@ -905,17 +905,22 @@ class Engine(object):
 
     # -- 合成 ---------------------------------------------------------------
     def synthesize(self, text, ref_audio_path, call_params, seed=None, method_cfg=None,
-                   ref_text=None):
-        """返回 (wav_bytes, meta)。ref_text 是参考音频里念的那句话，没给就是 None。"""
+                   ref_text=None, phonemes=None):
+        """返回 (wav_bytes, meta)。ref_text 是参考音频里念的那句话，没给就是 None。
+
+        phonemes 非空时这一趟走「整段音素」：调用方已经给出读音串，平台不再把文本
+        交给上游的 G2P（那一步正是要绕开的）。往哪个槽位送由名片 call.bind.phonemes 说。
+        """
         if self.kind == "cli":
             # cli 形态不接 call.methods：命令行只有一个入口，「切方法」要
             # 的是另一套 argv 模板，没写就不许假装支持。
             return self._synthesize_cli(text, ref_audio_path, call_params, seed,
-                                        ref_text=ref_text)
+                                        ref_text=ref_text, phonemes=phonemes)
         return self._synthesize_python(text, ref_audio_path, call_params, seed,
-                                       method_cfg, ref_text=ref_text)
+                                       method_cfg, ref_text=ref_text, phonemes=phonemes)
 
-    def _synthesize_cli(self, text, ref_audio_path, call_params, seed=None, ref_text=None):
+    def _synthesize_cli(self, text, ref_audio_path, call_params, seed=None, ref_text=None,
+                        phonemes=None):
         returns = self.call.get("returns", "file")
         params = dict(call_params)
         if seed is not None and self.seed_plan.mode == "arg":
@@ -946,15 +951,18 @@ class Engine(object):
             elif returns == "dir":
                 # 引擎自己起文件名：给它一个空目录，事后再从里面取那个音频。
                 out_dir = tempfile.mkdtemp(prefix="host_out_")
+            # 整段音素时 text 不上命令行：同一个槽位先后给两份文本，上游取哪一份
+            #   取决于它的参数顺序，而那不是名片能保证的事。
             argv = build_cli_argv(
                 self.call, self.profile,
-                {"text": text, "ref_audio": ref_audio_path,
+                {"text": "" if phonemes else text, "ref_audio": ref_audio_path,
                  "ref_text": ref_text,
+                 "phonemes": phonemes,
                  "output_path": out_dir if returns == "dir" else out_path},
                 params)
 
             t0 = time.time()
-            payload = stdin_payload(self.call, text)
+            payload = stdin_payload(self.call, phonemes if phonemes else text)
             proc = subprocess.Popen(
                 argv, cwd=_resolve_cwd(self.profile),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -1047,7 +1055,7 @@ class Engine(object):
                 shutil.rmtree(out_dir, ignore_errors=True)
 
     def _synthesize_python(self, text, ref_audio_path, call_params, seed=None, method_cfg=None,
-                           ref_text=None):
+                           ref_text=None, phonemes=None):
         bind = self.call["bind"]
         returns = self.call.get("returns", "file")
         # 一次请求一个方法。call.methods 里每个方法可以带自己
@@ -1068,7 +1076,18 @@ class Engine(object):
         kwargs = {k: v for k, v in call_params.items()
                   if not _is_absent(v) and v != NO_SET_LANG}
         _apply_param_aliases(self.call, kwargs)
-        kwargs[bind["text"]] = text
+        # 整段音素：调用方直接给读音串，文本不进 kwargs。上游再拿文本走一次 G2P，
+        #   就等于把调用方刚改掉的读音又改回去了。槽位由名片声明；没声明的那台
+        #   平台侧先拦过，这里再兜一次，免得把串塞进一个不认它的方法。
+        if phonemes:
+            slot = bind.get("phonemes")
+            if not slot:
+                raise RuntimeError(
+                    "这台引擎的 call.bind 没有 phonemes 槽位：它收不了整段音素串。"
+                    "要开这个入口，先在名片里写 call.bind.phonemes。")
+            kwargs[slot] = phonemes
+        else:
+            kwargs[bind["text"]] = text
         # 方法级 requires_ref_audio=False（用内置音色，不要参考音频），而顶层 bind
         # 有 ref_audio ⇒ merge 之后 merged 仍带它 ⇒ 宿主把参考音频塞进
         # kwargs ⇒ 上游报
@@ -1610,6 +1629,8 @@ class Handler(BaseHTTPRequestHandler):
         # text 允许为空：vc 这类方法转换的是已有音频，不读文本。
         # （validate_request 已按方法判过要不要 text。）
         text = str(body.get("text") or "")
+        # 整段音素串（可选）。给了它就走音素入口，文本按空处理，见 synthesize 的说明。
+        phonemes = str(body.get("phonemes") or "")
         # 名片声明式文本前缀（call.text_prefix）：宿主在调用前拼到文本开头，客户端发裸
         #   文本即可；已带前缀的文本不重复拼。前缀属于名片契约，不算引擎私有参数。
         prefix = str(prof.get("text_prefix") or "")
@@ -1629,7 +1650,8 @@ class Handler(BaseHTTPRequestHandler):
             eng.busy = True
             try:
                 data, meta = eng.synthesize(text, ref, call_params, seed=seed,
-                                            method_cfg=method_cfg, ref_text=ref_text)
+                                            method_cfg=method_cfg, ref_text=ref_text,
+                                            phonemes=phonemes)
                 eng.served += 1
             # SystemExit 同加载段：上游推理途中 sys.exit() 时照样回 500 带 traceback，
             #   请求不会变成一条没有回应的断连。
@@ -1673,13 +1695,16 @@ class Handler(BaseHTTPRequestHandler):
 #   由 profile.js 的 inferMaps 补上，名片不用写；profile.node.test.js 直接读本文件核对这几个键。
 # "method"：请求用它切推理方法（call.methods）。
 REQUEST_TEXT_KEY = "text"
+# 整段音素串：调用方自己给的读音，绕过上游 G2P。往哪个槽位送由 call.bind.phonemes 说。
+PHONEMES_KEY = "phonemes"
 REQUEST_REF_AUDIO_KEY = "reference_audio"
 REQUEST_REF_TEXT_KEY = "reference_text"
 # 旧名片显式写过 maps.reference_audio = "ref_audio_path"（平台照名片发这个键）。
 #   宿主照收，与 reference_audio 同义；两者都给时以 reference_audio 为准。
 LEGACY_REF_AUDIO_KEY = "ref_audio_path"
-CORE_KEYS = frozenset({REQUEST_TEXT_KEY, REQUEST_REF_AUDIO_KEY, REQUEST_REF_TEXT_KEY,
-                      LEGACY_REF_AUDIO_KEY, "seed", "format", "media_type", "method"})
+CORE_KEYS = frozenset({REQUEST_TEXT_KEY, PHONEMES_KEY, REQUEST_REF_AUDIO_KEY,
+                      REQUEST_REF_TEXT_KEY, LEGACY_REF_AUDIO_KEY, "seed", "format",
+                      "media_type", "method"})
 def request_ref_audio(body):
     """请求里的参考音频路径；没给或给了空串都是 None。"""
     ref = body.get(REQUEST_REF_AUDIO_KEY)
@@ -1804,7 +1829,10 @@ def validate_request(body, profile, seed_plan):
     mbind = mcfg.get("bind") or (profile.get("call") or {}).get("bind") or {}
     needs_text = mcfg.get("requires_text",
                           declares_text(profile.get("call") or {}, mcfg))
-    if needs_text and not str(body.get("text") or "").strip():
+    # 整段音素时文本按空处理：这一趟要的是读音串，上游不该再看到文本。
+    #   判据与 phonemes 那条入口同源，两处不能各写一遍字面量。
+    has_phonemes = bool(str(body.get(PHONEMES_KEY) or "").strip())
+    if needs_text and not has_phonemes and not str(body.get("text") or "").strip():
         return 400, "'text' is required and must not be empty", {}
 
     if mcfg.get("requires_ref_audio") is True:
