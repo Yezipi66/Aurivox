@@ -1105,7 +1105,8 @@ class Engine(object):
             kwargs[bind["ref_text"]] = ref_text
         # vc 这类方法不读 text（它转换已有音频）：硬塞一个空串会让上游
         # 以为「有个空文本要念」而多产出几秒静音，或直接报错。
-        if not str(text or "").strip():
+        #   bind 里可能根本没有 text 槽位：整段音素那一趟只声明 phonemes（见上面的分支）。
+        if bind.get("text") and not str(text or "").strip():
             kwargs.pop(bind["text"], None)
 
         # 有些上游方法签名上必填、但在实际走的那条
@@ -1362,9 +1363,45 @@ def _object_rate(obj):
 #   "tuple_sr_audio"  (int_sample_rate, numpy_int16_array)（GPT-SoVITS 的 TTS.run() 就是这样）
 #                     音频已经是 int16 整数，宿主直接夹限即可，不许再乘 32767：
 #                     否则会将 PCM 整数值当成浮点再放大，输出爆音。
+#   "attrs"           对象，按属性路径取音频：{"shape": "attrs", "audio": "output.audio",
+#                     "sample_rate": 24000}（kokoro 的 KPipeline.Result.output.audio）。
+#                     音频是归一化浮点，与 "dict" 同一套缩放；区别只在「怎么从一块里取出来」。
 # 新形状要进来就得先在这张表报到，而不是在 _unpack_generator_item 里悄悄多认一种，
 # 免得将来再来一种形状时，没人知道这个函数已经认了几种。
-GENERATOR_ITEM_SHAPES = ("dict", "tuple_sr_audio")
+GENERATOR_ITEM_SHAPES = ("dict", "tuple_sr_audio", "attrs")
+
+
+def _item_shape_spec(spec):
+    """把 call.generator_item 归一成 (形状名, 这一种的参数)。
+
+    两种写法：字符串就是形状名（没有参数）；对象要带 "shape"，其余键交给那一种形状
+    自己解释。写成对象而形状名不认识时照样报错，不猜。
+    """
+    if spec is None:
+        return "dict", {}
+    if isinstance(spec, str):
+        return spec, {}
+    if isinstance(spec, dict) and isinstance(spec.get("shape"), str):
+        return spec["shape"], {k: v for k, v in spec.items() if k != "shape"}
+    raise RuntimeError(
+        "call.generator_item 写成了 %r：要么是形状名字符串，要么是带 shape 的对象"
+        % (spec,))
+
+
+def _dig_item(obj, dotted):
+    """按点分路径从一块产出里取值：先试键、再试属性，路径断了返回 None。
+
+    上游的产出是对象还是 dict 由它自己决定，平台不该为这件事要求它改形状。
+    """
+    cur = obj
+    for part in str(dotted).split("."):
+        if cur is None:
+            return None
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            cur = getattr(cur, part, None)
+    return cur
 
 
 def _unpack_generator_item(item, call_desc, item_shape):
@@ -1374,6 +1411,23 @@ def _unpack_generator_item(item, call_desc, item_shape):
     already_int16 = False 音频是归一化浮点 [-1, 1]，调用方负责缩放。
     采样率没有就是 None。
     """
+    shape, opts = _item_shape_spec(item_shape)
+    if shape == "attrs":
+        # 对象形状：音频在名片声明的那个属性路径上，采样率可以是常量，也可以是另一段路径。
+        audio_at = opts.get("audio")
+        if not str(audio_at or "").strip():
+            raise RuntimeError(
+                "call.generator_item 声明了 attrs 形状却没写 audio 路径：宿主猜不出音频在哪个属性上")
+        speech = _dig_item(item, audio_at)
+        if speech is None:
+            raise RuntimeError(
+                "%s 吐出来的那块上没有 %r（类型是 %s）"
+                % (call_desc, audio_at, type(item).__name__))
+        rate_spec = opts.get("sample_rate")
+        rate_raw = _dig_item(item, rate_spec) if isinstance(rate_spec, str) else rate_spec
+        # 与 "dict" 同一编码约定：归一化浮点，调用方负责缩放。
+        return speech, _positive_rate(rate_raw), False
+    item_shape = shape
     if item_shape not in GENERATOR_ITEM_SHAPES:
         raise RuntimeError(
             "call.generator_item 写的是 %r，宿主认得的是：%s"
