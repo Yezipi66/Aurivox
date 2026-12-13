@@ -772,3 +772,22 @@ Owner 拍板重排。旧 base 落在 11-01，dev 此后前进 **235 笔**，其�
 | fish-audio / Spark-TTS / KittenTTS / voxcpm / zipvoice / gpt-sovits-fresh / gpt-sovits-wizard | 不能 | — | 没有读音类开关，G2P 不暴露注入点 |
 
 ⇒ 「其余 11 台不收」这句太粗：**kokoro 是「能做但我们没开通」**，其余才是「引擎本身做不了」。前者是我们欠的，后者不是。
+
+## 16. 2026-12-14 整段音素走抽象层，不是给 kokoro 开特例
+
+kokoro 能直接吃音素串（`KModel.forward(phonemes: str)`，官方 `examples/phoneme_example.py`），但它的 CLI (`kokoro/__main__.py`) **只有 `--text` / `--input-file`**，音素入口只在库 API 层。所以「给它加个参数」这条路走不通，而且那也不是抽象层的做法。
+
+**这一刀加的是槽位，不是引擎分支**：`call.bind.phonemes`
+
+| 层 | 改了什么 |
+|---|---|
+| 契约 | `BIND_SLOTS` 从四个槽位变五个（`text` / `phonemes` / `ref_audio` / `ref_text` / `output_path`），`host.py` 与 `hostProfile.js` 两张表同改，两边一致的守卫原本就在 |
+| 投递 | 请求带 `phonemes` ⇒ `buildTtsPayload` 带上它并删掉文本键；宿主按 `bind.phonemes` 塞 kwargs，cli 形态走同一张槽位表 |
+| 校验 | 名片没声明却带 `phonemes` ⇒ 400 `PHONEMES_NO_LANDING`；同时带 `pron_overrides` ⇒ 400 `PHONEMES_CONFLICTS_PRON`（一个改字、一个整段不发文本） |
+| 宿主 | `needs_text` 让路：有音素串时不再要求 `text` |
+
+**与 `pron` 的分界**：`pron` 改的是文本里的某几个字（平台拼标记）；`phonemes` 是**整段不发文本**。两条路互斥，同时给就拒。
+
+**kokoro 还差什么**：它得先能从 cli 形态换成 python 形态（或加一个 CLI 侧的适配入口），因为 `generate_from_tokens` 返回的是 generator、要的构造参数也不是 argv 能给的那些。那是接入工作，不在这一刀里。抽象层这头已经通了：名片写 `call.bind.phonemes` 就接入，不用改 `lib/`。
+
+**守卫**：`hostEnginePython` 真跑一次 `build_cli_argv`，钉住「音素开关上线、文本开关不上线」；`nails` 反选一台没有该槽位的引擎，钉住 400 且没有走到引擎。
