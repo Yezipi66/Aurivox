@@ -638,3 +638,20 @@ Owner 拍板重排。旧 base 落在 11-01，dev 此后前进 **235 笔**，其�
 | `c01e4e03` | `a22cbb2b` | refactor(compare): 模型区按名片位逐个画下拉，栏标题用名片 label |
 
 **状态**：37 笔在 `work/multiweight` 上，**未 push**；两道合并门（真机 GSV 出声、浏览器界面走查）仍未过，重排本身没有让任何一道通过。
+
+## 10. 2026-12-13 外围第三批（#34 / #35 / #37）摘入 `work/multiweight`
+
+这三条 PR 不在前 37 笔里：它们做的是「资产扫描约定」「底模候选」「空下拉诊断」，恰好是平台里最后两处写死 GSV 的地方。从她的链式分支按区间摘 8 笔（cut3c1 1 笔、cut3c2 3 笔、cut3c3 4 笔），**摘入 7 笔，跳过 1 笔**。
+
+**跳过的那笔**：`ed349832`「换模型的角色筛法挪进纯函数并钉住」。它给 `voicesForEngine` / `voicesForModelRebind` 加按引擎筛音色，但两个调用方都已不在：生成页的筛选在她的 `e267f02f` 改成「全部音色」，Broker 面板的 Voice ID 下拉在 cut3c2 删掉。函数留下来只会是死代码。
+
+**撞车两处**：
+
+- 底模候选：她的实现是 `scan.json` 驱动（`base_models` 声明），dev 后加了「权重位形态」过滤（`kind: file|dir`）。合成一处，两个能力都在。
+- 配方换模型面板：取 dev 的 `blocked` / `isCustom`（三种说不出理由的状态），她的 `modelVoices` 随 Voice ID 下拉一起删。
+
+**补回一处回归**：dev 版 `resolveCheckpointsDir` 丢了 `models.checkpoints_env` 这一层（她的版本里有，变量名由名片给，平台不认识具体名字）。这把「底模目录可以被环境变量指到别处」整条能力删掉了，而 cut3c2 的 `voices.platform` 用例正依赖它。补回（env 排在下载记录之前），加两条守卫钉住「env 顶掉记录与声明」「没设 env 就照旧按记录走」，随 `9ff21664` 一起进。
+
+**结果**：GSV 的底模候选改由 `engines/gpt-sovits/scan.json` 声明；其余 13 台**名片没声明权重位**（不是解析丢了，逐台查过 `registration.weights`），所以底模下拉对它们不出现，是数据缺、不是机制缺。
+
+**测试**：`assetScanner` / `assets` / `routes/assets` / `server/assets` / `checkpoints` / `modelPickers` / `broker` 这一片 384 条全绿。
