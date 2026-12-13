@@ -1853,7 +1853,11 @@ def validate_request(body, profile, seed_plan):
                          % ref), {}
 
     # 未知键拦下不放行：拼错的参数名否则会被静默忽略，看起来像生效了。
-    known = CORE_KEYS | call_time | load_time
+    # 名片 maps 的落点也算合法键：平台的词（text_lang 一类）是经 maps 换成引擎自己的
+    #   键名才发出来的，只认平台的词会把这些映射过的键当成拼错，报出来的是
+    #   「unknown parameter(s)」，而那张名片恰恰声明得对。
+    mapped = set((profile.get("maps") or {}).values())
+    known = CORE_KEYS | call_time | load_time | mapped
     if seed_plan.arg_name:
         known = known | {seed_plan.arg_name}
     unknown = sorted(k for k in body if k not in known)
