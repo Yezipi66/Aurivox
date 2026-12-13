@@ -680,3 +680,24 @@ Owner 拍板重排。旧 base 落在 11-01，dev 此后前进 **235 笔**，其�
 ⇒ 本机 14 台里真正有可切换权重的只有 GSV（2 位）与 voxcpm（1 位）。其余「没有」是事实，界面正确地不画入口。
 
 **顺带修的一处**：`lib/assetScanner/scan.js` 三处按 `isDirectory()` 过滤，与 registry 同一个坑（junction 报 `isSymbolicLink()`），不修的话挂过来的角色在资产列表里全消失、合成报 `Unknown voice`。已改并加守卫（`3ba8be20`）。
+
+## 12. 2026-12-14 多语言辐射的普查与 coqui / zipvoice 补齐
+
+**普查（14 台）**：声明了 `language` 的只有 GSV。逐台看参数表 / argv / init_args：
+
+| 引擎 | 语种类开关 | 判定 |
+|---|---|---|
+| coqui-xtts | `language`（select，17 个取值） | 有但没声明 |
+| zipvoice | `lang`（espeak 语言标识，默认 en-us） | 有但没声明 |
+| MeloTTS | `init_args.language`（构造期） | 走 `params.load_time`，不是 `language` 段 |
+| voxcpm | `timestamp-language`（ASR 对齐用） | 不是合成语种 |
+| 其余 9 台 | 无 | 一个模型一语种或自动判断，没有可换的格 |
+
+**补的两台**：`maps.text_lang` 指向引擎自己的键，`language` 段给取值域与默认（coqui 17 个、zipvoice 5 个），真机 `coqui` 出 200：149068 字节、24 kHz、3.10 秒。
+
+**撞出来的两个结构性障碍**：
+
+1. **参数表那一格不能删**。宿主的 python 出口按 `params.call_time` 切 kwargs（`host.py:1626`：`call_params = {k: body[k] for k in body if k in call_time}`）。只写 `language` 段、把参数表那格删掉，请求发得出，宿主却把这个键当成没声明、不进 kwargs，上游报 `Model is multi-lingual but no language is provided`。所以「向导里 `declareLang` 一次写四处」是有原因的：参数表那格同时是宿主 kwargs 的白名单来源。
+2. **宿主不认 maps 映射键**（已修 `097d7775`）：白名单原先是 `CORE_KEYS | call_time | load_time`，不含 `maps.values()`。http 形态不经过宿主，所以 GSV 一直好；换一台 python 引擎就报「参数拼错了」。这个洞只在 python / cli 形态上暴露。
+
+**遗留**：参数面板与语言栏现在会同时出现同名的一格（两个编辑口），这一格在 `parameters[]` 里的职责是喂宿主的白名单，不该再让人编辑，待与「参数面板排除 `language.param`」那一刀合并。`MeloTTS` 的语种走构造期，要落 `params.load_time`，本轮没做。
