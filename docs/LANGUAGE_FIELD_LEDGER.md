@@ -655,3 +655,28 @@ Owner 拍板重排。旧 base 落在 11-01，dev 此后前进 **235 笔**，其�
 **结果**：GSV 的底模候选改由 `engines/gpt-sovits/scan.json` 声明；其余 13 台**名片没声明权重位**（不是解析丢了，逐台查过 `registration.weights`），所以底模下拉对它们不出现，是数据缺、不是机制缺。
 
 **测试**：`assetScanner` / `assets` / `routes/assets` / `server/assets` / `checkpoints` / `modelPickers` / `broker` 这一片 384 条全绿。
+
+## 11. 2026-12-13 真机：voxcpm 按名片位合成出声
+
+机制要能证明，只能真跑。这一轮把工作树挂上引擎（junction），起了服务，用 `voxcpm` 合成两次：
+
+| 次 | 请求 | 结果 |
+|---|---|---|
+| 1 | `voice=__base__`，`control` 给一句声音描述（design 模式，不吃参考音频） | 200，307244 字节，单声道 48 kHz，3.20 秒 |
+| 2 | `voice=texas-test`（指向 `assets/Texas` 的参考音频） | 200，368684 字节，48 kHz，3.84 秒 |
+
+第二次的 `meta.json` 里记着 `weights: [{name: "lora", label: "LoRA", value: "", path: ""}]`：这一位来自名片，值为空表示没选。`/api/engines` 也照名片回：GSV `2 位 / 语种 text_lang / 读音 overrides`，voxcpm `1 位 / 无语言无读音`。
+
+**`voxcpm` 补的那一位**：`--lora-path` 是它唯一能按请求换的权重（底模由 `--model-path {checkpoints}` 在 argv 上给）。声明成 `registration.weights[] = { name: lora, param: "lora-path", applies_at: call, kind: file }`，候选落点 `assets/<角色>/models/voxcpm/lora/`。没放文件时这一位空着，界面照实说，不挡合成。
+
+⚠️ **名片不进 git**：`.gitignore:263` 是 `engines/*/`，除 `gpt-sovits` 外所有引擎目录都在忽略里。所以这一位是**本机安装数据**，真机验过、能提交的只有代码。
+
+**其余引擎逐台查过，没有可声明的东西**：
+
+- `fish-audio` 只有 `checkpoints/s2-pro` 一份，`--checkpoint-path` 没有第二份可选
+- `index-tts` 的 `model-dir` 与 argv 的 `{checkpoints}` 是同一个开关（底模通道），`emotion-weight` 在 cli 里没有语义说明，不瞎声明
+- 剩下 10 台（piper / kokoro / Spark-TTS / zipvoice / cosyvoice / KittenTTS / MeloTTS / coqui-xtts / gpt-sovits-fresh / gpt-sovits-wizard）连模型类开关都没有
+
+⇒ 本机 14 台里真正有可切换权重的只有 GSV（2 位）与 voxcpm（1 位）。其余「没有」是事实，界面正确地不画入口。
+
+**顺带修的一处**：`lib/assetScanner/scan.js` 三处按 `isDirectory()` 过滤，与 registry 同一个坑（junction 报 `isSymbolicLink()`），不修的话挂过来的角色在资产列表里全消失、合成报 `Unknown voice`。已改并加守卫（`3ba8be20`）。
