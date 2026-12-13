@@ -40,3 +40,17 @@ test('⛔ 模型轴：行模型不许再读写 rowModel.gptCheckpoint / rowModel
     assert.ok(!re.test(CODE), `CompareRow 仍在直接读写 rowModel.${name}：数据应走 weights 表`)
   }
 })
+
+test('⭐ 模型区按名片的位逐个画下拉，不是固定两个', () => {
+  assert.match(CODE, /cmpSlots\.map\(slot\s*=>/,
+    '模型区没有按位循环渲染：三位引擎的第三位画不出来')
+  assert.match(CODE, /slotLabel\(slot\)/,
+    '位标签没有取名片的 label：换一台引擎栏标题就不对')
+})
+
+test('⛔ 位归属不许再读写 rowModel.gptVoiceId / rowModel.sovitsVoiceId', () => {
+  for (const name of ['gptVoiceId', 'sovitsVoiceId']) {
+    const re = new RegExp(`rowModel\\.${name}\\b`)
+    assert.ok(!re.test(CODE), `仍在直接读写 rowModel.${name}：位归属应走 slotVoice 表`)
+  }
+})

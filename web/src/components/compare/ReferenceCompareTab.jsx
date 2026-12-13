@@ -76,12 +76,25 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
   //   读时按位序投影到 weights 的前两位。这是读旧数据，不是双写：写回只有 weights 一张表。
   const rowModelOf = (rowId) => {
     const rm = rowModels[rowId] || {}
-    if (rm.weights) return rm
-    const legacy = {}
-    if (cmpSlots[0] && rm.gptCheckpoint) legacy[cmpSlots[0].name] = rm.gptCheckpoint
-    if (cmpSlots[1] && rm.sovitsModel) legacy[cmpSlots[1].name] = rm.sovitsModel
-    return { ...rm, weights: legacy }
+    const out = { ...rm }
+    if (!rm.weights) {
+      const legacy = {}
+      if (cmpSlots[0] && rm.gptCheckpoint) legacy[cmpSlots[0].name] = rm.gptCheckpoint
+      if (cmpSlots[1] && rm.sovitsModel) legacy[cmpSlots[1].name] = rm.sovitsModel
+      out.weights = legacy
+    }
+    // 位权重归属的角色（跨资产混搭时才有值）：旧行数据把它放在 gptVoiceId / sovitsVoiceId
+    //   两格里，读时投影到前两位的位名上。写回只有 slotVoice 一张表。
+    if (!rm.slotVoice) {
+      const sv = {}
+      if (cmpSlots[0] && rm.gptVoiceId) sv[cmpSlots[0].name] = rm.gptVoiceId
+      if (cmpSlots[1] && rm.sovitsVoiceId) sv[cmpSlots[1].name] = rm.sovitsVoiceId
+      out.slotVoice = sv
+    }
+    return out
   }
+  // 某一位当前权重归属哪个角色（空 = 就是主角色的）。
+  const voiceOfSlot = (rm, name) => (name && (rm.slotVoice || {})[name]) || ''
   // 行 id 计数器要越过任何已持久化的行，载入的行才不会撞号。
   const nextId = useRef(rows.reduce((m, r) => Math.max(m, r.id || 0), 0) + 1)
 
@@ -93,7 +106,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
     const dp = defaultParams || {}
     // 这一行自己的模型语种（与共享的 selectedVoice 无关）。
     // 混搭时参考音频与语种跟随 SoVITS（音色）那一侧。
-    const rmVoiceId = rm.sovitsVoiceId || rm.voiceId || selectedVoice
+    const rmVoiceId = voiceOfSlot(rm, cmpSlots[1] && cmpSlots[1].name) || rm.voiceId || selectedVoice
     const rmVoiceLang = availableModels.find(m => m.voiceId === rmVoiceId)?.language
       || voices.find(v => (v.id || v.voiceId) === rmVoiceId)?.language || 'ja'
     // 按生成页的配方结构钉住读音校对：
@@ -272,8 +285,8 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
     const defaultModel = availableModels.find(m => m.voiceId === selectedVoice && m.default)
       || availableModels.find(m => m.voiceId === selectedVoice) || availableModels[0]
     const modelForRow = defaultModel
-      ? { voiceId: defaultModel.voiceId, weights: { ...defaultModel.weights }, gptVoiceId: '', sovitsVoiceId: '' }
-      : { voiceId: '', weights: {}, gptVoiceId: '', sovitsVoiceId: '' }
+      ? { voiceId: defaultModel.voiceId, weights: { ...defaultModel.weights }, slotVoice: {} }
+      : { voiceId: '', weights: {}, slotVoice: {} }
     setRowModels(prev => ({ ...prev, [rowId]: modelForRow }))
     // 选中音色的第一条匹配切片作为默认参考（除非这一行明确要空行）。
     const firstSeg = segmentsCache[selectedVoice]?.find(s => s.exists !== false && (s.audio || s.audio_path || s.audio_filename))
@@ -356,7 +369,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
       seed:p.seed??r.seed,pronOverrides:p.pron_overrides||{},hanForced:parseLangOverrides(p.lang_overrides),hanReadings:p.han_readings||{},result:null,error:null}:r))
     // 权重按位名读回来，再落到这一行内部那两格（行自己的形状不动）。
     const rw = recipeWeightsOf(rec, cmpSlots)
-    setRowModels(prev=>({...prev,[row.id]:{voiceId:rec.role||selectedVoice,weights:rw,gptVoiceId:'',sovitsVoiceId:''}}))
+    setRowModels(prev=>({...prev,[row.id]:{voiceId:rec.role||selectedVoice,weights:rw,slotVoice:{}}}))
   }
 
   const generateRow = async (row, batch) => {
@@ -370,7 +383,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
     // 送了 prompt_lang=zh 的日文参考音频，转写会错，声音也乱。
     // 混搭时参考音频与语种跟随 SoVITS（音色）那一侧；
     // GPT 可以来自另一个资产而不带走参考音频。
-    const rowVoiceId = rowModel.sovitsVoiceId || rowModel.voiceId || selectedVoice
+    const rowVoiceId = voiceOfSlot(rowModel, cmpSlots[1] && cmpSlots[1].name) || rowModel.voiceId || selectedVoice
     const rowVoiceLang = availableModels.find(m => m.voiceId === rowVoiceId)?.language
       || voices.find(v => (v.id || v.voiceId) === rowVoiceId)?.language || 'ja'
     try {

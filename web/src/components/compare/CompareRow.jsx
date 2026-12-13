@@ -45,9 +45,11 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
   }
   const gptPath = wOf(slotA)
   const sovPath = wOf(slotB)
-  // 这一行用哪个音色。参考音频、切片与语种都跟随第二个位（音色）那一侧，所以混搭 A 的
-  //   第一位与 B 的第二位时，参考取自 B；第一位只影响它自己的权重下拉。
-  const voiceId = rowModel.sovitsVoiceId || rowModel.voiceId || selectedVoice
+  // 某一位的权重归属哪个角色（空 = 主角色自己）。
+  const slotVoiceOf = (name) => (name && (rowModel.slotVoice || {})[name]) || ''
+  // 这一行用哪个音色。参考音频、切片与语种都跟随第二个位（音色位），所以混搭 A 的
+  //   第一位与 B 的第二位时，参考取自 B；其它位只影响它们自己的权重下拉。
+  const voiceId = slotVoiceOf(slotB) || rowModel.voiceId || selectedVoice
   // 这一行自己的模型语种。读音校对面板按这一行的模型取，不取生成页共享的音色，这样汉字方向与默认读音与实际发出去的请求一致。
   const rowVoiceLang = availableModels.find(m => m.voiceId === voiceId)?.language
     || voices.find(v => (v.id || v.voiceId) === voiceId)?.language || voiceLang || 'ja'
@@ -278,94 +280,79 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
         </Select>
       </div>
 
-      {/* 模型拆成三级联动下拉：角色、GPT、SoVITS。角色同时决定下面两个候选列表与切片来源。 */}
+      {/* 模型区：角色下拉 + 名片声明的每一位各一个权重下拉。位名与个数都来自名片；
+          GPT / SoVITS 只是 GSV 那两个位的名字，不再写死在代码里。 */}
       {availableModels.length > 0 && (() => {
         const voiceOpts = []
         const seenV = new Set()
         availableModels.forEach(m => { if (!seenV.has(m.voiceId)) { seenV.add(m.voiceId); voiceOpts.push({ voiceId: m.voiceId, voiceName: m.voiceName }) } })
-        // 跨资产混搭开关：打开后 GPT 与 SoVITS 两个下拉列出所有资产的模型（按角色分组），可以把 A 的 GPT 与 B 的 SoVITS 配在一起；关闭时两个下拉只显示主角色自己的权重。
-        // 参考音频与语种跟随 SoVITS（音色）那一侧。
-        // 已经是跨资产的组合（来自配方或旧行）自动进入混搭状态，保留原有选择。
+        // 跨资产混搭开关：打开后每一位的下拉列出所有资产的模型（按角色分组），
+        //   可以把 A 的某一位与 B 的另一位配在一起；关闭时只显示主角色自己的权重。
+        //   已经是跨资产的组合（来自配方或旧行）自动进入混搭状态，保留原有选择。
         const mix = !!rowModel.mix
-          || (rowModel.gptVoiceId && rowModel.gptVoiceId !== rowModel.voiceId)
-          || (rowModel.sovitsVoiceId && rowModel.sovitsVoiceId !== rowModel.voiceId)
-        // 非混搭模式：按角色列出该角色自己的权重。
-        const gptOpts = []
-        const seenG = new Set()
-        availableModels.filter(m => m.voiceId === rowModel.voiceId).forEach(m => {
-          const p = (m.weights || {})[slotA]
-          if (!p || seenG.has(p)) return
-          const mt = (m.slotMeta || {})[slotA] || {}
-          seenG.add(p); gptOpts.push({ path: p, name: mt.name, steps: mt.steps })
-        })
-        const sovOpts = []
-        const seenS = new Set()
-        availableModels.filter(m => m.voiceId === rowModel.voiceId).forEach(m => {
-          const p = (m.weights || {})[slotB]
-          if (!p || seenS.has(p)) return
-          const mt = (m.slotMeta || {})[slotB] || {}
-          seenS.add(p); sovOpts.push({ path: p, name: mt.name, steps: mt.steps, version: mt.version })
-        })
-        // 混搭模式：每个角色一个分组，分组内列出它的全部权重。
-        const gptGroupsC = voiceOpts.map(v => {
+          || cmpSlots.some(n => slotVoiceOf(n) && slotVoiceOf(n) !== rowModel.voiceId)
+        const modelsMixed = cmpSlots.some(n => slotVoiceOf(n) && slotVoiceOf(n) !== rowModel.voiceId)
+        // 位标签：名片声明了什么就显示什么，没声明时退回位名。
+        const slotLabel = (name) => {
+          const def = (engine?.weight_slots || []).find(x => x && x.name === name) || {}
+          const lb = def.label
+          if (lb && typeof lb === 'object') return (lang === 'zh' ? (lb.zh || lb.en) : (lb.en || lb.zh)) || name
+          return name
+        }
+        // 某一位的候选：非混搭时只列主角色的；混搭时按角色分组列全部。
+        const optsOf = (slot) => {
+          const out = []
+          const seen = new Set()
+          availableModels.filter(m => m.voiceId === rowModel.voiceId).forEach(m => {
+            const p = (m.weights || {})[slot]
+            if (!p || seen.has(p)) return
+            const mt = (m.slotMeta || {})[slot] || {}
+            seen.add(p); out.push({ path: p, name: mt.name || p, steps: mt.steps, version: mt.version })
+          })
+          return out
+        }
+        const groupsOf = (slot) => voiceOpts.map(v => {
           const seen = new Set(); const items = []
           availableModels.filter(m => m.voiceId === v.voiceId).forEach(m => {
-            const p = (m.weights || {})[slotA]
+            const p = (m.weights || {})[slot]
             if (!p || seen.has(p)) return
-            const mt = (m.slotMeta || {})[slotA] || {}
-            seen.add(p); items.push({ path: p, name: mt.name, steps: mt.steps })
+            const mt = (m.slotMeta || {})[slot] || {}
+            seen.add(p); items.push({ path: p, name: mt.name || p, steps: mt.steps, version: mt.version })
           })
           return { voiceId: v.voiceId, voiceName: v.voiceName, items }
         }).filter(g => g.items.length)
-        const sovGroupsC = voiceOpts.map(v => {
-          const seen = new Set(); const items = []
-          availableModels.filter(m => m.voiceId === v.voiceId).forEach(m => {
-            const p = (m.weights || {})[slotB]
-            if (!p || seen.has(p)) return
-            const mt = (m.slotMeta || {})[slotB] || {}
-            seen.add(p); items.push({ path: p, name: mt.name, steps: mt.steps, version: mt.version })
-          })
-          return { voiceId: v.voiceId, voiceName: v.voiceName, items }
-        }).filter(g => g.items.length)
-        const ownerOfGpt = (p) => (availableModels.find(m => (m.weights || {})[slotA] === p) || {}).voiceId || ''
-        const ownerOfSov = (p) => (availableModels.find(m => (m.weights || {})[slotB] === p) || {}).voiceId || ''
-        const modelsMixed = (rowModel.gptVoiceId && rowModel.gptVoiceId !== rowModel.voiceId)
-          || (rowModel.sovitsVoiceId && rowModel.sovitsVoiceId !== rowModel.voiceId)
+        const ownerOf = (slot, p) => (availableModels.find(m => (m.weights || {})[slot] === p) || {}).voiceId || ''
         const firstOf = (vid, slot) => {
           const m = availableModels.find(m => m.voiceId === vid && m.default)
             || availableModels.find(m => m.voiceId === vid) || {}
           return (m.weights || {})[slot] || ''
         }
-        const firstGptOf = (vid) => firstOf(vid, slotA)
-        const firstSovOf = (vid) => firstOf(vid, slotB)
         const pickVoice = (vid) => {
-          if (!vid) { onModelChange({ voiceId: '', weights: {}, gptVoiceId: '', sovitsVoiceId: '', mix }); return }
+          if (!vid) { onModelChange({ voiceId: '', weights: {}, slotVoice: {}, mix }); return }
           // 优先选该角色推荐的默认组合；微调出来的音色不带这个标记，回落到第一个组合。
           // 换主角色会清掉已有的跨资产覆盖。
-          const first = availableModels.find(m => m.voiceId === vid && m.default)
-            || availableModels.find(m => m.voiceId === vid)
-          onModelChange({ voiceId: vid, weights: first ? { ...first.weights } : {}, gptVoiceId: '', sovitsVoiceId: '', mix })
+          const weights = {}
+          for (const name of cmpSlots) weights[name] = firstOf(vid, name)
+          onModelChange({ voiceId: vid, weights, slotVoice: {}, mix })
           // 底模自己没有切片：选它时直接切到跨角色参考选择器，用户立刻就能借一条参考。
           if (vid === BASE_VOICE_ID && (row.refSource || 'slices') === 'slices') setRefSource('cross')
         }
-        // 混搭模式下选 GPT 权重：推出它归属的角色，混搭标记与参考跟随逻辑才对得上。
-        const pickGptModel = (p) => {
-          const owner = ownerOfGpt(p)
-          onModelChange({ ...setSlot(slotA, p), gptVoiceId: owner && owner !== rowModel.voiceId ? owner : '' })
-        }
-        // 混搭模式下选 SoVITS 权重。参考与语种跟随这一侧，下面的选择器据此改挂到它归属的角色。
-        const pickSovModel = (p) => {
-          const owner = ownerOfSov(p)
-          onModelChange({ ...setSlot(slotB, p), sovitsVoiceId: owner && owner !== rowModel.voiceId ? owner : '' })
-          if (owner === BASE_VOICE_ID && (row.refSource || 'slices') === 'slices') setRefSource('cross')
+        // 选某一位的权重：推出它归属的角色；位归属与参考跟随逻辑据此对齐。
+        const pickModel = (slot, p) => {
+          const owner = ownerOf(slot, p)
+          const sv = { ...(rowModel.slotVoice || {}) }
+          if (owner && owner !== rowModel.voiceId) sv[slot] = owner
+          else delete sv[slot]
+          onModelChange({ ...setSlot(slot, p), slotVoice: sv })
+          // 第二位是音色位，参考与语种跟着它；选到底模时切到跨角色参考选择器。
+          if (slot === slotB && owner === BASE_VOICE_ID && (row.refSource || 'slices') === 'slices') setRefSource('cross')
         }
         const toggleMix = (on) => {
           if (on) { onModelChange({ ...rowModel, mix: true }); return }
-          // 退出混搭模式时，组合收回到主角色上。
-          const nw = { ...(rowModel.weights || {}) }
-          if (slotA) nw[slotA] = firstGptOf(rowModel.voiceId)
-          if (slotB) nw[slotB] = firstSovOf(rowModel.voiceId)
-          onModelChange({ ...rowModel, mix: false, gptVoiceId: '', sovitsVoiceId: '', weights: nw })
+          // 退出混搭模式时，每一位的权重收回到主角色上。
+          const weights = { ...(rowModel.weights || {}) }
+          for (const name of cmpSlots) weights[name] = firstOf(rowModel.voiceId, name)
+          onModelChange({ ...rowModel, mix: false, slotVoice: {}, weights })
         }
         return (
           <div className="cmp-model-row" style={{ display: 'flex', gap: 'var(--sp-8)', flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -377,48 +364,40 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
                 {voiceOpts.map(v => <option key={v.voiceId} value={v.voiceId}>{v.voiceName}</option>)}
               </Select>
             </div>
-            <div className="field" style={{ flex: '1 1 240px', minWidth: 180, marginBottom: 0 }}>
-              <label className="field-label">GPT{rowModel.gptVoiceId && rowModel.gptVoiceId !== rowModel.voiceId ? ' *' : ''}</label>
-              <Select className="control" value={gptPath} disabled={!mix && !rowModel.voiceId}
-                title={gptPath}
-                onChange={e => (mix ? pickGptModel(e.target.value) : onModelChange(setSlot(slotA, e.target.value)))}>
-                {mix
-                  ? gptGroupsC.map(g => (
-                      <optgroup key={g.voiceId} label={g.voiceName}>
-                        {g.items.map(c => <option key={c.path} value={c.path}>{c.name}{c.steps ? ` (${c.steps})` : ''}</option>)}
-                      </optgroup>
-                    ))
-                  : (gptOpts.length === 0
-                      ? <option value="">—</option>
-                      : gptOpts.map(g => <option key={g.path} value={g.path}>{g.name}{g.steps ? ` (${g.steps})` : ''}</option>))}
-              </Select>
-            </div>
-            <div className="field" style={{ flex: '1 1 240px', minWidth: 180, marginBottom: 0 }}>
-              <label className="field-label">SoVITS{rowModel.sovitsVoiceId && rowModel.sovitsVoiceId !== rowModel.voiceId ? ' *' : ''}</label>
-              <Select className="control" value={sovPath} disabled={!mix && !rowModel.voiceId}
-                title={sovPath}
-                onChange={e => (mix ? pickSovModel(e.target.value) : onModelChange(setSlot(slotB, e.target.value)))}>
-                {mix
-                  ? sovGroupsC.map(g => (
-                      <optgroup key={g.voiceId} label={g.voiceName}>
-                        {g.items.map(s => <option key={s.path} value={s.path}>{s.name}{s.version ? ` [${s.version}]` : ''}{s.steps ? ` (${s.steps})` : ''}</option>)}
-                      </optgroup>
-                    ))
-                  : (sovOpts.length === 0
-                      ? <option value="">—</option>
-                      : sovOpts.map(s => <option key={s.path} value={s.path}>{s.name}{s.version ? ` [${s.version}]` : ''}{s.steps ? ` (${s.steps})` : ''}</option>))}
-              </Select>
-            </div>
+            {cmpSlots.map(slot => {
+              const cur = wOf(slot)
+              const opts = optsOf(slot)
+              const groups = groupsOf(slot)
+              const mixedSlot = slotVoiceOf(slot) && slotVoiceOf(slot) !== rowModel.voiceId
+              return (
+                <div className="field" key={slot} style={{ flex: '1 1 240px', minWidth: 180, marginBottom: 0 }}>
+                  <label className="field-label">{slotLabel(slot)}{mixedSlot ? ' *' : ''}</label>
+                  <Select className="control" value={cur} disabled={!mix && !rowModel.voiceId}
+                    title={cur}
+                    onChange={e => pickModel(slot, e.target.value)}>
+                    {mix
+                      ? groups.map(g => (
+                          <optgroup key={g.voiceId} label={g.voiceName}>
+                            {g.items.map(c => <option key={c.path} value={c.path}>{c.name}{c.version ? ` [${c.version}]` : ''}{c.steps ? ` (${c.steps})` : ''}</option>)}
+                          </optgroup>
+                        ))
+                      : (opts.length === 0
+                          ? <option value="">—</option>
+                          : opts.map(c => <option key={c.path} value={c.path}>{c.name}{c.version ? ` [${c.version}]` : ''}{c.steps ? ` (${c.steps})` : ''}</option>))}
+                  </Select>
+                </div>
+              )
+            })}
             <label className="cmp-mix-toggle" style={{ flexBasis: '100%', display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-6)', fontSize: 'var(--fs-12)', marginBottom: 0, cursor: 'pointer' }}
-              title={t('Mix models across assets — pick the GPT and SoVITS models from any voice independently (e.g. A’s GPT + B’s SoVITS).',
-                       '跨资产混搭模型：GPT 与 SoVITS 可分别从任意音色中独立选择（例如 A 的 GPT + B 的 SoVITS）。')}>
+              title={t('Mix models across assets — pick each model slot from any voice independently (e.g. A’s first slot + B’s second slot).',
+                       '跨资产混搭模型：每一位权重都可分别从任意音色中独立选择（例如 A 的第一位 + B 的第二位）。')}>
               <input type="checkbox" checked={mix} onChange={e => toggleMix(e.target.checked)} />
               <span>{t('Mix models across assets', '跨资产混搭模型')}</span>
             </label>
             {modelsMixed && (
               <div className="field-hint" style={{ flexBasis: '100%', color: 'var(--warning)', marginBottom: 0 }}>
-                {t('Mixed stack across assets — reference audio & language follow the SoVITS (timbre) side.',
-                   '跨资产混搭：参考音频与语言跟随 SoVITS（音色）侧。')}
+                {t('Mixed stack across assets — reference audio & language follow the second (timbre) slot.',
+                   '跨资产混搭：参考音频与语言跟随第二位（音色位）。')}
               </div>
             )}
           </div>
