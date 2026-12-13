@@ -744,3 +744,31 @@ Owner 拍板重排。旧 base 落在 11-01，dev 此后前进 **235 笔**，其�
 **真机待查的一处**：cosyvoice 带 `[j][ǐ]予` 发出去，宿主回 400 `'text' is required and must not be empty`。这是宿主 `do_POST` 的 `body.get("text")` 校验，与读音本身无关（text 是 `[j][ǐ]予`，非空）。要么平台发出去的键名与宿主取的键名对不上，要么这条 400 是别处的既有毛病。下一步查这一处，通了才算 CV3 真机过。
 
 **结论订正**：逐音素校准不是 GSV 专属，也不是「只有 GSV 与 index-tts」——GSV、index-tts、CosyVoice3 三家都能用，各有各的档位。其余 11 台确实不收（它们的 G2P 没有注入点），这一句保留。
+
+## 15. 2026-12-14 400 的根因，与「做不了」和「没开通」的分档
+
+### 那个 400 是什么
+
+`'text' is required and must not be empty` 是**宿主**回的不是引擎回的（`host.py:1808`）。它按 canonical 读 `body["text"]`，而 cosyvoice 的名片同时写了：
+
+- `maps.text = "tts_text"`（平台按 maps 把文本发成 `tts_text`）
+- `bind.text = "tts_text"`（宿主按 bind 再把 canonical `text` 换成 `tts_text`）
+
+同一个名字被映射两遍：平台发出去的键叫 `tts_text`，宿主读的键叫 `text`，于是读到空。http 形态靠 maps 直接发键名、python 形态靠 bind 转，两条路不该重叠——coqui / MeloTTS / KittenTTS 都没有 `maps.text`，所以它们一直没事。
+
+删掉 `maps.text` 后真机通：`200`，34604 字节 / 24 kHz / 0.72 秒（`text=给予`，`pron_mode=phonemes`，`{"zh":{"@0:给":"[j][ǐ]"}}`）。
+
+### 分档：引擎做不了 vs 我们没开通
+
+| 引擎 | 引擎能力 | 我们开通了吗 | 依据 |
+|---|---|---|---|
+| gpt-sovits | 能（g2p 逐词替换） | ✅ `overrides` | 一直在用 |
+| index-tts | 能（`<字\|读法>`） | ✅ `inline` | 真机 200 |
+| cosyvoice3 | 能（`[声母][韵母]`） | ✅ `phonemes` | 真机 200 |
+| **kokoro** | **能（直接喂音素串）** | ❌ **没开通** | `KModel.forward(phonemes: str)` + 官方 `examples/phoneme_example.py` 给 IPA 串直接合成 |
+| piper | 不能（音素在内部管线，CLI 只收文本） | — | `__main__.py` 没有 phoneme 入参，`phonemes_to_ids` 不暴露 |
+| MeloTTS | 不能（pypinyin 自动拆分，无覆盖入口） | — | `melo/text/chinese.py` 的 `_g2p` / `_get_initials_finals` 是内部转换 |
+| coqui-xtts | 不能（字符级 tokenizer，不收音素） | — | XTTS 的 `tts_to_file` 没有读音入参 |
+| fish-audio / Spark-TTS / KittenTTS / voxcpm / zipvoice / gpt-sovits-fresh / gpt-sovits-wizard | 不能 | — | 没有读音类开关，G2P 不暴露注入点 |
+
+⇒ 「其余 11 台不收」这句太粗：**kokoro 是「能做但我们没开通」**，其余才是「引擎本身做不了」。前者是我们欠的，后者不是。
