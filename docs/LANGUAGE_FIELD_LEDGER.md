@@ -722,3 +722,25 @@ Owner 拍板重排。旧 base 落在 11-01，dev 此后前进 **235 笔**，其�
 **迁移不出去的那一半**：读音**候选**。候选由引擎自己的 `/pron/preview` 给（GSV 有），index-tts 没有这个接口，读法只能人填。界面那一栏对 index-tts 要能接受手填，不能只画候选下拉。
 
 ⇒ 「逐字校对能辐射到全部引擎」不成立：**逐段语种能，逐字读音只有 GSV 与 index-tts 两家**，其余引擎的 G2P 没有注入点，这是引擎事实，不是平台没做。
+
+## 14. 2026-12-14 订正 §13：cosyvoice 不是「未定」，index-tts 也不是唯一
+
+§13 里我写了「cosyvoice 未定」与「其余 11 台不收」，**前一句是错的**，而且错在方法上：我没查 `平台外围.md` 里已经讨论过的结论就下了判断。那份记录里 Owner 当年就指出过：
+
+> 跟hark讨论了一会儿，发现你的侦察有缺口，cosyvoice3 和 indextts2.5 都是支持逐音素校准的，cosyvoice3 是这样，比如 `给予` 可以输入成 `[j][i]予`，我这里没带声调，模式上是声母+韵母。indexTTS2.5 则是 `<字|拼音>` 的形式，你去核实一下。
+
+**本机确实是 CosyVoice3**：`checkpoints/cosyvoice3.yaml` + `CosyVoice-BlankEN`，`CosyVoice3Tokenizer` 的 `additional_special_tokens` 里有一整套中文声母/韵母控制符（`[j]`、`[iē]`、`[à]`…）和 CMU 音素（`[AA]`、`[AA1]`…）。官方写法 `报道[j][ǐ]予好评` 与记录里的说法一致。
+
+**平台侧表达已经通**，只是要用对档位：
+
+| 引擎 | 档位 | 模板 / 读法形状 | 平台验证 |
+|---|---|---|---|
+| gpt-sovits | `overrides` | 带外键 `pron_overrides`，读法由引擎 g2p 解释 | 一直在用 |
+| index-tts | `inline` | `<{word}\|{reading}>`，原字留在标记里 | `deliverText('行走', …, 'inline', {'@0:行':'xing2'})` → `<行\|xing2>走` |
+| cosyvoice3 | `phonemes` | `{reading}` 整字替换，读法填 `[声母][韵母]` | `deliverText('给予', …, 'phonemes', {'@0:给':'[j][ǐ]'})` → `[j][ǐ]予` |
+
+**为什么 cosyvoice3 不能走 inline**：`parsePron` 要求 `inline_template` 必须含 `{word}`（否则「拼出来的文本要么丢了原文那段、要么丢了读法」）。CV3 的语法恰恰是原字不出现、整字换成括号串，那是 `phonemes` 档的定义，不是 inline 的。上一轮我卡在「inline 模板写不出 `[声母][韵母]`」就判成「表达不了」，是没看这一档的语义。
+
+**真机待查的一处**：cosyvoice 带 `[j][ǐ]予` 发出去，宿主回 400 `'text' is required and must not be empty`。这是宿主 `do_POST` 的 `body.get("text")` 校验，与读音本身无关（text 是 `[j][ǐ]予`，非空）。要么平台发出去的键名与宿主取的键名对不上，要么这条 400 是别处的既有毛病。下一步查这一处，通了才算 CV3 真机过。
+
+**结论订正**：逐音素校准不是 GSV 专属，也不是「只有 GSV 与 index-tts」——GSV、index-tts、CosyVoice3 三家都能用，各有各的档位。其余 11 台确实不收（它们的 G2P 没有注入点），这一句保留。
