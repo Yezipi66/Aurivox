@@ -32,7 +32,21 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
   // 删除本行结果音频前的二次确认状态。
   const [cmpDelConfirm, setCmpDelConfirm] = useState(false)
 
-  // 这一行用哪个音色。参考音频、切片与语种都跟随 SoVITS（音色）那一侧，所以混搭 A 的 GPT 与 B 的 SoVITS 时，参考取自 B；GPT 那一侧只影响 GPT 权重下拉。
+  // 权重按名片的位名读写：这一行的 weights 表就是唯一真相，不再出现「GPT / SoVITS」两个
+  //   固定字段。界面当前画前两个位（第三位及以后留给后续这一页的模型区泛化），
+  //   但数据层对任意位数都成立。
+  const cmpSlots = (engine?.weight_slots || []).map(s => s && s.name).filter(Boolean)
+  const slotA = cmpSlots[0] || null
+  const slotB = cmpSlots[1] || null
+  const wOf = (name) => (name && (rowModel.weights || {})[name]) || ''
+  const setSlot = (name, path) => {
+    if (!name) return rowModel
+    return { ...rowModel, weights: { ...(rowModel.weights || {}), [name]: path } }
+  }
+  const gptPath = wOf(slotA)
+  const sovPath = wOf(slotB)
+  // 这一行用哪个音色。参考音频、切片与语种都跟随第二个位（音色）那一侧，所以混搭 A 的
+  //   第一位与 B 的第二位时，参考取自 B；第一位只影响它自己的权重下拉。
   const voiceId = rowModel.sovitsVoiceId || rowModel.voiceId || selectedVoice
   // 这一行自己的模型语种。读音校对面板按这一行的模型取，不取生成页共享的音色，这样汉字方向与默认读音与实际发出去的请求一致。
   const rowVoiceLang = availableModels.find(m => m.voiceId === voiceId)?.language
@@ -157,13 +171,15 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
   const cmpStatus = row.loading ? 'running' : row.error ? 'error' : (row.result && row.result.audio_url) ? 'done' : 'idle'
   const cmpStatusLabel = cmpStatus === 'running' ? 'Generating…' : cmpStatus === 'done' ? 'Ready' : cmpStatus === 'error' ? 'Failed' : 'Not run'
   const cmpRefName = row.refAudio ? basename(row.refAudio) : null
-  // 同一资产内的组合直接用预置标签；跨资产混搭时分别取 GPT 与 SoVITS 两项拼出标签，表头因此读作「A / gpt.ckpt  ×  B / sovits.pth」。
-  const _gptEntry = availableModels.find(m => m.gptCheckpoint === rowModel.gptCheckpoint)
-  const _sovEntry = availableModels.find(m => m.sovitsModel === rowModel.sovitsModel)
-  const cmpModelLabel = (availableModels.find(m => m.voiceId === rowModel.voiceId && m.gptCheckpoint === rowModel.gptCheckpoint && m.sovitsModel === rowModel.sovitsModel) || {}).label
+  // 同一资产内的组合直接用预置标签；跨资产混搭时分别取前两位各自的资产与权重名拼出标签，
+  //   表头因此读作「A / gpt.ckpt  ×  B / sovits.pth」。
+  const _gptEntry = availableModels.find(m => (m.weights || {})[slotA] === gptPath)
+  const _sovEntry = availableModels.find(m => (m.weights || {})[slotB] === sovPath)
+  const slotMetaOf = (m, slot) => (m && (m.slotMeta || {})[slot]) || {}
+  const cmpModelLabel = (availableModels.find(m => m.voiceId === rowModel.voiceId && (m.weights || {})[slotA] === gptPath && (m.weights || {})[slotB] === sovPath) || {}).label
     || ([
-        _gptEntry ? `${_gptEntry.voiceName} / ${_gptEntry.gptName}${_gptEntry.gptSteps ? ` (${_gptEntry.gptSteps})` : ''}` : null,
-        _sovEntry ? `${_sovEntry.voiceName} / ${_sovEntry.sovitsName}${_sovEntry.sovitsVersion ? ` [${_sovEntry.sovitsVersion}]` : ''}` : null,
+        _gptEntry ? `${_gptEntry.voiceName} / ${slotMetaOf(_gptEntry, slotA).name || gptPath}${slotMetaOf(_gptEntry, slotA).steps ? ` (${slotMetaOf(_gptEntry, slotA).steps})` : ''}` : null,
+        _sovEntry ? `${_sovEntry.voiceName} / ${slotMetaOf(_sovEntry, slotB).name || sovPath}${slotMetaOf(_sovEntry, slotB).version ? ` [${slotMetaOf(_sovEntry, slotB).version}]` : ''}` : null,
        ].filter(Boolean).join('  ×  ') || null)
   // 参考音频来自哪个角色：从 row.refAudio 的 assets/<voiceId>/ 路径推出，本音色与跨音色都适用。自备上传不在 assets/ 下，标为 Custom；没有参考时回落到模型音色。
   const _refAssetVid = (() => {
@@ -277,59 +293,79 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
         const gptOpts = []
         const seenG = new Set()
         availableModels.filter(m => m.voiceId === rowModel.voiceId).forEach(m => {
-          if (!seenG.has(m.gptCheckpoint)) { seenG.add(m.gptCheckpoint); gptOpts.push({ path: m.gptCheckpoint, name: m.gptName, steps: m.gptSteps }) }
+          const p = (m.weights || {})[slotA]
+          if (!p || seenG.has(p)) return
+          const mt = (m.slotMeta || {})[slotA] || {}
+          seenG.add(p); gptOpts.push({ path: p, name: mt.name, steps: mt.steps })
         })
         const sovOpts = []
         const seenS = new Set()
         availableModels.filter(m => m.voiceId === rowModel.voiceId).forEach(m => {
-          if (!seenS.has(m.sovitsModel)) { seenS.add(m.sovitsModel); sovOpts.push({ path: m.sovitsModel, name: m.sovitsName, steps: m.sovitsSteps, version: m.sovitsVersion }) }
+          const p = (m.weights || {})[slotB]
+          if (!p || seenS.has(p)) return
+          const mt = (m.slotMeta || {})[slotB] || {}
+          seenS.add(p); sovOpts.push({ path: p, name: mt.name, steps: mt.steps, version: mt.version })
         })
         // 混搭模式：每个角色一个分组，分组内列出它的全部权重。
         const gptGroupsC = voiceOpts.map(v => {
           const seen = new Set(); const items = []
           availableModels.filter(m => m.voiceId === v.voiceId).forEach(m => {
-            if (!seen.has(m.gptCheckpoint)) { seen.add(m.gptCheckpoint); items.push({ path: m.gptCheckpoint, name: m.gptName, steps: m.gptSteps }) }
+            const p = (m.weights || {})[slotA]
+            if (!p || seen.has(p)) return
+            const mt = (m.slotMeta || {})[slotA] || {}
+            seen.add(p); items.push({ path: p, name: mt.name, steps: mt.steps })
           })
           return { voiceId: v.voiceId, voiceName: v.voiceName, items }
         }).filter(g => g.items.length)
         const sovGroupsC = voiceOpts.map(v => {
           const seen = new Set(); const items = []
           availableModels.filter(m => m.voiceId === v.voiceId).forEach(m => {
-            if (!seen.has(m.sovitsModel)) { seen.add(m.sovitsModel); items.push({ path: m.sovitsModel, name: m.sovitsName, steps: m.sovitsSteps, version: m.sovitsVersion }) }
+            const p = (m.weights || {})[slotB]
+            if (!p || seen.has(p)) return
+            const mt = (m.slotMeta || {})[slotB] || {}
+            seen.add(p); items.push({ path: p, name: mt.name, steps: mt.steps, version: mt.version })
           })
           return { voiceId: v.voiceId, voiceName: v.voiceName, items }
         }).filter(g => g.items.length)
-        const ownerOfGpt = (p) => (availableModels.find(m => m.gptCheckpoint === p) || {}).voiceId || ''
-        const ownerOfSov = (p) => (availableModels.find(m => m.sovitsModel === p) || {}).voiceId || ''
+        const ownerOfGpt = (p) => (availableModels.find(m => (m.weights || {})[slotA] === p) || {}).voiceId || ''
+        const ownerOfSov = (p) => (availableModels.find(m => (m.weights || {})[slotB] === p) || {}).voiceId || ''
         const modelsMixed = (rowModel.gptVoiceId && rowModel.gptVoiceId !== rowModel.voiceId)
           || (rowModel.sovitsVoiceId && rowModel.sovitsVoiceId !== rowModel.voiceId)
-        const firstGptOf = (vid) => (availableModels.find(m => m.voiceId === vid && m.default) || availableModels.find(m => m.voiceId === vid) || {}).gptCheckpoint || ''
-        const firstSovOf = (vid) => (availableModels.find(m => m.voiceId === vid && m.default) || availableModels.find(m => m.voiceId === vid) || {}).sovitsModel || ''
+        const firstOf = (vid, slot) => {
+          const m = availableModels.find(m => m.voiceId === vid && m.default)
+            || availableModels.find(m => m.voiceId === vid) || {}
+          return (m.weights || {})[slot] || ''
+        }
+        const firstGptOf = (vid) => firstOf(vid, slotA)
+        const firstSovOf = (vid) => firstOf(vid, slotB)
         const pickVoice = (vid) => {
-          if (!vid) { onModelChange({ voiceId: '', gptCheckpoint: '', sovitsModel: '', gptVoiceId: '', sovitsVoiceId: '', mix }); return }
+          if (!vid) { onModelChange({ voiceId: '', weights: {}, gptVoiceId: '', sovitsVoiceId: '', mix }); return }
           // 优先选该角色推荐的默认组合；微调出来的音色不带这个标记，回落到第一个组合。
           // 换主角色会清掉已有的跨资产覆盖。
           const first = availableModels.find(m => m.voiceId === vid && m.default)
             || availableModels.find(m => m.voiceId === vid)
-          onModelChange({ voiceId: vid, gptCheckpoint: first ? first.gptCheckpoint : '', sovitsModel: first ? first.sovitsModel : '', gptVoiceId: '', sovitsVoiceId: '', mix })
+          onModelChange({ voiceId: vid, weights: first ? { ...first.weights } : {}, gptVoiceId: '', sovitsVoiceId: '', mix })
           // 底模自己没有切片：选它时直接切到跨角色参考选择器，用户立刻就能借一条参考。
           if (vid === BASE_VOICE_ID && (row.refSource || 'slices') === 'slices') setRefSource('cross')
         }
         // 混搭模式下选 GPT 权重：推出它归属的角色，混搭标记与参考跟随逻辑才对得上。
         const pickGptModel = (p) => {
           const owner = ownerOfGpt(p)
-          onModelChange({ ...rowModel, gptCheckpoint: p, gptVoiceId: owner && owner !== rowModel.voiceId ? owner : '' })
+          onModelChange({ ...setSlot(slotA, p), gptVoiceId: owner && owner !== rowModel.voiceId ? owner : '' })
         }
         // 混搭模式下选 SoVITS 权重。参考与语种跟随这一侧，下面的选择器据此改挂到它归属的角色。
         const pickSovModel = (p) => {
           const owner = ownerOfSov(p)
-          onModelChange({ ...rowModel, sovitsModel: p, sovitsVoiceId: owner && owner !== rowModel.voiceId ? owner : '' })
+          onModelChange({ ...setSlot(slotB, p), sovitsVoiceId: owner && owner !== rowModel.voiceId ? owner : '' })
           if (owner === BASE_VOICE_ID && (row.refSource || 'slices') === 'slices') setRefSource('cross')
         }
         const toggleMix = (on) => {
           if (on) { onModelChange({ ...rowModel, mix: true }); return }
           // 退出混搭模式时，组合收回到主角色上。
-          onModelChange({ ...rowModel, mix: false, gptVoiceId: '', sovitsVoiceId: '', gptCheckpoint: firstGptOf(rowModel.voiceId), sovitsModel: firstSovOf(rowModel.voiceId) })
+          const nw = { ...(rowModel.weights || {}) }
+          if (slotA) nw[slotA] = firstGptOf(rowModel.voiceId)
+          if (slotB) nw[slotB] = firstSovOf(rowModel.voiceId)
+          onModelChange({ ...rowModel, mix: false, gptVoiceId: '', sovitsVoiceId: '', weights: nw })
         }
         return (
           <div className="cmp-model-row" style={{ display: 'flex', gap: 'var(--sp-8)', flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -343,9 +379,9 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
             </div>
             <div className="field" style={{ flex: '1 1 240px', minWidth: 180, marginBottom: 0 }}>
               <label className="field-label">GPT{rowModel.gptVoiceId && rowModel.gptVoiceId !== rowModel.voiceId ? ' *' : ''}</label>
-              <Select className="control" value={rowModel.gptCheckpoint || ''} disabled={!mix && !rowModel.voiceId}
-                title={rowModel.gptCheckpoint || ''}
-                onChange={e => (mix ? pickGptModel(e.target.value) : onModelChange({ ...rowModel, gptCheckpoint: e.target.value }))}>
+              <Select className="control" value={gptPath} disabled={!mix && !rowModel.voiceId}
+                title={gptPath}
+                onChange={e => (mix ? pickGptModel(e.target.value) : onModelChange(setSlot(slotA, e.target.value)))}>
                 {mix
                   ? gptGroupsC.map(g => (
                       <optgroup key={g.voiceId} label={g.voiceName}>
@@ -359,9 +395,9 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
             </div>
             <div className="field" style={{ flex: '1 1 240px', minWidth: 180, marginBottom: 0 }}>
               <label className="field-label">SoVITS{rowModel.sovitsVoiceId && rowModel.sovitsVoiceId !== rowModel.voiceId ? ' *' : ''}</label>
-              <Select className="control" value={rowModel.sovitsModel || ''} disabled={!mix && !rowModel.voiceId}
-                title={rowModel.sovitsModel || ''}
-                onChange={e => (mix ? pickSovModel(e.target.value) : onModelChange({ ...rowModel, sovitsModel: e.target.value }))}>
+              <Select className="control" value={sovPath} disabled={!mix && !rowModel.voiceId}
+                title={sovPath}
+                onChange={e => (mix ? pickSovModel(e.target.value) : onModelChange(setSlot(slotB, e.target.value)))}>
                 {mix
                   ? sovGroupsC.map(g => (
                       <optgroup key={g.voiceId} label={g.voiceName}>
