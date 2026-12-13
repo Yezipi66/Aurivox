@@ -701,3 +701,24 @@ Owner 拍板重排。旧 base 落在 11-01，dev 此后前进 **235 笔**，其�
 2. **宿主不认 maps 映射键**（已修 `097d7775`）：白名单原先是 `CORE_KEYS | call_time | load_time`，不含 `maps.values()`。http 形态不经过宿主，所以 GSV 一直好；换一台 python 引擎就报「参数拼错了」。这个洞只在 python / cli 形态上暴露。
 
 **遗留**：参数面板与语言栏现在会同时出现同名的一格（两个编辑口），这一格在 `parameters[]` 里的职责是喂宿主的白名单，不该再让人编辑，待与「参数面板排除 `language.param`」那一刀合并。`MeloTTS` 的语种走构造期，要落 `params.load_time`，本轮没做。
+
+## 13. 2026-12-14 逐字校对能不能迁移：两层要分开说
+
+「逐字校对」在 GSV 上是两件不同的事，混在一起谈会得出错误结论。
+
+**第一层：逐段语种**（框选某几个字是什么语言 → 折族切段 → 每段带一个 `text_lang`）。这是平台侧的切段能力，判据只有一条：这台引擎有没有语种落点。coqui / zipvoice 补完 `language` 段就能用；GSV 本来就能用。**这一层辐射得出去。**
+
+**第二层：逐字读音**（每个字一个拼音/音素，改的是发出去的文本或一次调用的覆盖）。这一层取决于引擎的 G2P 有没有注入点。三档投递里：
+
+| 引擎 | 收哪一档 | 依据 | 验证 |
+|---|---|---|---|
+| gpt-sovits | `overrides`（带外键 `pron_overrides`） | 它自己的 `pron_correction.set_context` 在 g2p 的 chokepoint 上逐词替换 | 早已在用 |
+| index-tts | `inline`（文本内联 `<字\|读法>`） | `infer_v2_5.py` 的 `apply_pronunciation_annotations` 把 `<行\|XING2>` 转成 `<\|SPECIAL_TOKEN_2\|>XING2<\|SPECIAL_TOKEN_2\|>` | ✅ 本轮真机：`pron_mode=inline` + `{"zh":{"@0:行":"xing2"}}`，200，74796 字节 / 22.05 kHz / 1.70 秒 |
+| cosyvoice | 未定 | `frontend.py` 的 `set_lang_type('pinyinvg')` 是分词器按拼音处理，不是「一次调用覆盖读音」的入口 | 未验证 |
+| 其余 11 台 | 不收 | 没有读音类开关；coqui 的 XTTS、zipvoice 的 espeak、MeloTTS 的 G2P 都不暴露注入点 | — |
+
+**平台侧已经通**：`deliverText('行走', {modes:['inline'], inline_template:'<{word}|{reading}>'}, 'inline', {zh:{'@0:行':'xing2'}})` 产出 `<行|xing2>走`，套上 1 处、无漏。index-tts 的 `inline_template` 就照它自己的语法写，平台不编语法。
+
+**迁移不出去的那一半**：读音**候选**。候选由引擎自己的 `/pron/preview` 给（GSV 有），index-tts 没有这个接口，读法只能人填。界面那一栏对 index-tts 要能接受手填，不能只画候选下拉。
+
+⇒ 「逐字校对能辐射到全部引擎」不成立：**逐段语种能，逐字读音只有 GSV 与 index-tts 两家**，其余引擎的 G2P 没有注入点，这是引擎事实，不是平台没做。
