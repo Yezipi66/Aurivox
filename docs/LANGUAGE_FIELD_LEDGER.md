@@ -791,3 +791,38 @@ kokoro 能直接吃音素串（`KModel.forward(phonemes: str)`，官方 `example
 **kokoro 还差什么**：它得先能从 cli 形态换成 python 形态（或加一个 CLI 侧的适配入口），因为 `generate_from_tokens` 返回的是 generator、要的构造参数也不是 argv 能给的那些。那是接入工作，不在这一刀里。抽象层这头已经通了：名片写 `call.bind.phonemes` 就接入，不用改 `lib/`。
 
 **守卫**：`hostEnginePython` 真跑一次 `build_cli_argv`，钉住「音素开关上线、文本开关不上线」；`nails` 反选一台没有该槽位的引擎，钉住 400 且没有走到引擎。
+
+## 17. 2026-12-14 抽象再扩一格：对象产出的 generator_item，以及 kokoro 的进展
+
+### 为什么不是「给 kokoro 加个参数」
+
+kokoro 的 CLI (`kokoro/__main__.py`) 只有 `--text` / `--input-file`，音素入口只在库 API：`KPipeline.generate_from_tokens(tokens: str, voice: str, speed=1) -> Generator[Result]`。`tokens` 是**一整串音素**（≤510），内部逐字符查 vocab；逐段的是输出（generator 一次 yield 一段）。
+
+所以要做的是「让名片能声明『上游 yield 出来的对象，音频在某个属性上』」，不是为它开分支。
+
+### 加了什么（都进 `lib/`，与引擎名无关）
+
+| 位置 | 变化 |
+|---|---|
+| `call.generator_item` | 新增形状 `"attrs"`，写成对象：`{"shape":"attrs","audio":"output.audio","sample_rate":24000}`。编码约定与 `"dict"` 相同（归一化浮点，宿主缩放），区别只在取值路径。字符串写法仍只给没有参数的形状，`"attrs"` 写成字符串当场拒 |
+| `profile` | 透出 `call.bind`：调用方判断「这台引擎收不收这个请求」需要它，此前只能自己再解析一遍名片 |
+| 平台 `text` 必填 | 音素那一趟放行（`phonemes` 非空即可） |
+| 宿主 | `bind["text"]` 不再是必填键：只声明 `phonemes` 的引擎不该 `KeyError` |
+
+守卫：`attrs` 的对象写法原样交给宿主；真跑 `host.py` 断言按路径取到音频、采样率取常量；两张 `GENERATOR_ITEM_SHAPES` 名字一致。
+
+### kokoro 名片的改造（本机数据，不进 git）
+
+`invocation` 从 `cli` 换成 `python`：
+
+- `init_chain`：先 `KModel(repo_id, config={checkpoints}/config.json, model={checkpoints}/kokoro-v1_0.pth)`，再把它当 `$kmodel` 传给 `KPipeline(lang_code="a", model=$kmodel)`——全程离线，`checkpoints/` 里有 `kokoro-v1_0.pth` + `config.json`
+- `method: generate_from_tokens`，`bind: {phonemes: tokens}`，`returns: generator`，`generator_item` 用上面那个 `attrs`
+- 参数名改成 `speaker` 而不是 `voice`：`body.voice` 是平台的音色 id，同名会被平台先解构成音色，引擎收到 `__base__` 这种值；`param_aliases: {speaker: voice}` 再折回上游真正的参数名
+- 声线值写成 `checkpoints/voices/<名>.pt`：`load_single_voice` 见到 `.pt` 结尾就直接读文件，不去 HF 拉
+- 补 `payload_keys: ["speaker","speed"]`：平台的 `applyEngineKnobs` 只放行 `payload_keys` 里的键，不声明的话参数在界面上能改、请求里被静默丢掉
+
+### 真机进度：引擎起来了，合成还差一步
+
+宿主报 502，traceback 落在 `pipeline.py:269`（`pack = self.load_voice(voice).to(model.device)`）。用引擎自己的解释器直接跑 `generate_from_tokens(tokens=..., voice='checkpoints/voices/af_heart.pt')` 是**成功**的（产出一块 `Result`，audio 在 `.output.audio`），所以问题在宿主这一侧的调用参数，不在引擎。错误正文被 `diagnose` 的 clip 截断，看不到末行，下一步要么抬 clip 上限、要么在宿主里把 kwargs 落一行日志。
+
+⚠️ 交付状态要说清：**抽象层这一刀是完整的（守卫绿、234 条里 233 绿、唯一红是既有的 meta 字段基线）**，但 **kokoro 真机出声还没过**——它目前是「改了形态、引擎能上线、合成在 last mile 报 502」。
