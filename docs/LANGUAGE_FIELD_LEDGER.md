@@ -826,3 +826,27 @@ kokoro 的 CLI (`kokoro/__main__.py`) 只有 `--text` / `--input-file`，音素�
 宿主报 502，traceback 落在 `pipeline.py:269`（`pack = self.load_voice(voice).to(model.device)`）。用引擎自己的解释器直接跑 `generate_from_tokens(tokens=..., voice='checkpoints/voices/af_heart.pt')` 是**成功**的（产出一块 `Result`，audio 在 `.output.audio`），所以问题在宿主这一侧的调用参数，不在引擎。错误正文被 `diagnose` 的 clip 截断，看不到末行，下一步要么抬 clip 上限、要么在宿主里把 kwargs 落一行日志。
 
 ⚠️ 交付状态要说清：**抽象层这一刀是完整的（守卫绿、234 条里 233 绿、唯一红是既有的 meta 字段基线）**，但 **kokoro 真机出声还没过**——它目前是「改了形态、引擎能上线、合成在 last mile 报 502」。
+
+## 18. 2026-12-14 那个 502 的根因：cwd 是项目根，不是引擎目录
+
+放大 trace 之后一眼就看到了，不是 `voice` 没传，也不是 attrs 形状的问题：
+
+```
+FileNotFoundError: [Errno 2] No such file or directory: 'checkpoints/voices/af_heart.pt'
+```
+
+链路：`load_voice(voice)` → `load_single_voice('checkpoints/voices/af_heart.pt')` → 见到 `.pt` 结尾直接 `torch.load(f)` → 从**进程 cwd** 解析相对路径 → 找不到。
+
+宿主的 cwd 由 `_resolve_cwd` 算，读的是 `registration.environment.cwd`，**相对项目根**解析。kokoro 名片里写的是 `"."`，于是 chdir 到项目根，而路径按引擎目录写。
+
+`"."` 是 cli 时代留下的：那时 argv 里的 `{checkpoints}` 是绝对路径，相对路径那条路根本没被走过。python 形态一上来就踩了。
+
+改成 `environment.cwd: "engines/kokoro"` 之后真机通：**200，96044 字节 / 24 kHz / 2.00 秒**（`text` 空 + `phonemes` 一整串 + `speaker=checkpoints/voices/af_heart.pt`）。
+
+⇒ kokoro 现在是第四家能用逐音素校准的引擎，而且这一家的接通**没有写一行 lib 代码**：`generator_item.attrs` + `init_chain` + `bind.phonemes` 三件现成的抽象就够了。
+
+### 顺带记两个踩过的坑
+
+1. `registration.environment` 是严格白名单，不认 `_comment_*`：注释要写在 `registration` 那一层，写进 `environment` 会 `ENGINE_MANIFEST_INVALID_VALUE`。
+2. 参数名不能叫 `voice`：`body.voice` 是平台的音色 id，同名会被平台先解构成音色，引擎收到 `__base__`。用 `speaker` + `param_aliases: {speaker: voice}`。
+3. 参数要进请求体得先在 `payload_keys` 里报到（`applyEngineKnobs` 只放行那些键），不声明则界面上能改、请求里被静默丢掉。
