@@ -860,3 +860,13 @@ FileNotFoundError: [Errno 2] No such file or directory: 'checkpoints/voices/af_h
 **顺带修一条测试断言**：`mapped_keys` 是 maps 的键（平台的词），`language.param` 是映射到引擎的值；拿 param 去比键名等于要求“引擎写法恰好和平台词同名”，异构引擎（coqui 的 `language`、zipvoice 的 `lang`）必然红。守的是“语言栏有路发出去”：maps 里有没有 `text_lang` 那一条。
 
 **验证到哪一步**：路由测试 26/26；JSX 用 esbuild 编译通过；`/api/engines` 实测 14 台里只有 kokoro 的 `phoneme_input=true`；按前端形状发请求（text 空 + phonemes + speaker）真机 200。**渲染本身没做视觉走查**：当前会话没有浏览器工具，我不会拿静态文本断言冒充“看过了”，需要人工打开前端选 kokoro 确认那一格的位置与文案。
+
+## 20. 2026-12-14 PR 与遗留清理
+
+- push `work/multiweight`，开汇总 PR **#44**（dev ← work/multiweight，仓库 squash merge 开启，标题带 `feat(...):`）。正文按 Owner 习惯：要点列表、只回答要不要合、末尾 AI 标识。
+- push 前关键测试 463 条：462 绿，唯一红是 meta 字段集合那条。
+- **清掉基线红**：`platform_warnings` / `engine_output` 是 `transparency()` 的条件字段（有警告、有窗口增量才出现），原先把它们算进「必有集合」，结果取决于盘上第一台引擎的名片写没写 `call.seed`。测试改成必有集合照钉、条件字段只在其出现时钉形状；变异验证（删必有字段 `ref_audio`）会红。
+- **清掉 CompareRow 摘要只算两位**：抽出纯函数 `compareModelLabel(slots, weights, models, voiceId)`，按名片位长逐个拼；预置组合仍报 label，跨角色混搭逐位拼「角色 / 权重名」，空位不编名字。守卫造三位引擎，变异验证（循环改回只取两位）会红；删掉组件里随之失效的 `gptPath` / `sovPath` / `slotA`。
+- 两条已 push，PR #44 随之更新到 85 笔。
+
+**未做**：MeloTTS 的 `load_time` 语种不是小修——平台现有 `load_time` 通道是给权重位用的（`launch_weights` → 重开换模型），语种在 `init_args.language` 写死，要让界面可切换得新增「语言栏 → 构造参数」的跨前后端投递链路。属新链路，单独立项。
