@@ -850,3 +850,13 @@ FileNotFoundError: [Errno 2] No such file or directory: 'checkpoints/voices/af_h
 1. `registration.environment` 是严格白名单，不认 `_comment_*`：注释要写在 `registration` 那一层，写进 `environment` 会 `ENGINE_MANIFEST_INVALID_VALUE`。
 2. 参数名不能叫 `voice`：`body.voice` 是平台的音色 id，同名会被平台先解构成音色，引擎收到 `__base__`。用 `speaker` + `param_aliases: {speaker: voice}`。
 3. 参数要进请求体得先在 `payload_keys` 里报到（`applyEngineKnobs` 只放行那些键），不声明则界面上能改、请求里被静默丢掉。
+
+## 19. 2026-12-14 前端兼容：整段音素输入框按名片声明出现
+
+后端 `/api/engines` 多吐一个 `phoneme_input`（来自 `profile.bind.phonemes`），只吐布尔不吐落点名：往哪个键送是宿主的事，界面不该知道。它没并进 `declared_inputs`——那张表只收 `device` / `audio_ref` / `output_format` 三种“平台控件喂值”的角色，音素串是整段替换文本的那条路。
+
+生成页按这个字段画输入框（复用 `.field` / `.field-label` / `.control` / `.field-hint`），提交时带 `phonemes`，空串不发；文案写明两条判据：原样交给引擎、不与逐字读音覆盖同用。
+
+**顺带修一条测试断言**：`mapped_keys` 是 maps 的键（平台的词），`language.param` 是映射到引擎的值；拿 param 去比键名等于要求“引擎写法恰好和平台词同名”，异构引擎（coqui 的 `language`、zipvoice 的 `lang`）必然红。守的是“语言栏有路发出去”：maps 里有没有 `text_lang` 那一条。
+
+**验证到哪一步**：路由测试 26/26；JSX 用 esbuild 编译通过；`/api/engines` 实测 14 台里只有 kokoro 的 `phoneme_input=true`；按前端形状发请求（text 空 + phonemes + speaker）真机 200。**渲染本身没做视觉走查**：当前会话没有浏览器工具，我不会拿静态文本断言冒充“看过了”，需要人工打开前端选 kokoro 确认那一格的位置与文案。
