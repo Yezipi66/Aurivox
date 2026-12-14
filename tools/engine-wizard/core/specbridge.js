@@ -10,9 +10,12 @@ const { SECTIONS, PARAM_FIELDS, PLATFORM_WORDS } = require('./fieldmeta')
 // 而平台是在加载名片时才拒（不是填的时候拒）⇒ 使用者填完才发现。
 // 这里直接取平台那份。
 const { BIND_SLOTS } = require('../../../lib/engines/hostProfile')
+const { CONTRACT_VERSION } = require('../../../lib/engines/contract')
 
 function buildSpec () {
   return {
+    // 名片契约版本也只认平台那份常量：前端新建名片时照它填，不手抄数字。
+    contractVersion: CONTRACT_VERSION,
     sections: SECTIONS.map((s) => ({
       key: s.key,
       group: s.group,

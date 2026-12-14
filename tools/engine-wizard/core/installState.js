@@ -279,11 +279,20 @@ function installState (root, id, deps = {}) {
   const failure = hasClone ? envFailure(root, id) : null
   const running = hasClone ? envRunning(root, id) : null
   const venvSpawns = hasClone ? !!probe(id) : false
-  const envOk = venvSpawns && !failure && !running
+  // 待清空重建：使用者点了「从头重装本步」，清空会发生在下一次安装（uv venv --clear）。
+  //   这时环境目录还在，只按 canUseEngineVenv 判会把这一步继续报成「已完成」，
+  //   按钮点完看起来没有任何变化。
+  let rebuildPending = false
+  try {
+    const { hasPartialVenvMark } = require('./envDetect')
+    rebuildPending = hasClone && hasPartialVenvMark(root, id)
+  } catch (e) { rebuildPending = false }
+  const envOk = venvSpawns && !failure && !running && !rebuildPending
   const envWhy = !hasClone ? 'missing'
     : running ? 'install-running'
       : failure ? `install-failed:${failure.code || 'ENV_FAILED'}`
-        : (venvSpawns ? 'venv-spawns' : 'venv-unusable')
+        : rebuildPending ? 'rebuild-pending'
+          : (venvSpawns ? 'venv-spawns' : 'venv-unusable')
   const weights = hasClone
     ? weightsOnDisk(root, id, weightRel, manifest && manifest.models && manifest.models.required)
     : null

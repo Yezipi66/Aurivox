@@ -9,10 +9,10 @@ import Stage from './Stage'
 import StepCard from './StepCard'
 import EngineScanZone from './EngineScanZone'
 import EngineIdentity from './EngineIdentity'
-import { computeCliFill, computePythonFill, withPythonEntryFromScan } from './scanAutofill'
+import { computeCliFill, computePythonFill } from './scanAutofill'
 import { modelFilesOf } from './declarationFill'
 import { withDeclaredPostFromRecord } from './manifestAutoFill'
-import { PARAM_MIME, dragLabelOf, isParamTaken, addParamsFromScan, syncParamsFromScan, scanParamFor } from './paramDrop'
+import { PARAM_MIME, dragLabelOf, isParamTaken, applyParamDrop, addParamsFromScan, syncParamsFromScan, scanParamFor } from './paramDrop'
 import { entryFileOf } from './entryChoiceField'
 import { scopeParams } from './paramScope'
 import { loadSession, saveSession } from './useInstallSession'
@@ -136,6 +136,7 @@ export default function ManifestPage ({
   //   真正属于推理的那十几个要在一百多个里翻。收窄的依据与数量摆在左栏，
   //   由使用者一键切回全量（见 EngineScanZone）。
   const scanned = (scan && scan.params) || []
+  const excluded = (scan && scan.excluded) || []
   const entryCands = (scan && scan.entry_candidates) || []
   const entryForPool = entryFileOf(manifest || {}, entryCands) ||
     ((scan && scan.entry && scan.entry.file) || '')
@@ -165,6 +166,21 @@ export default function ManifestPage ({
   //   弱化卡片只为提示，不阻止再次拖动：同一个参数可能同时喂两个槽位（正文与参考文本），
   //   也可能拖错格后要拖走。
   const usedParam = (p) => isParamTaken(manifest, p)
+  const excludedUsed = (x) => isParamTaken(manifest, {
+    source: 'python', name: x && x.name, target: x && x.name,
+  })
+  const addExcluded = (x) => {
+    if (!x || !x.name) return
+    onManifest((cur) => applyParamDrop(cur, {
+      source: 'python',
+      name: x.name,
+      target: x.name,
+      kind: 'text',
+      kind_certain: false,
+      help: x.reason || '',
+      group: '(root)',
+    }))
+  }
 
   // text 是 manifest 的纯派生：只有「切进 JSON 视图」这一刻现算，
   //   之后就是用户手里的编辑缓冲。
@@ -245,9 +261,7 @@ export default function ManifestPage ({
       const result = fillFor(latest.call || null)
       // 生成器方法由扫描定返回方式，但采样率来自引擎配置，静态读不到（有些引擎把它
       //   写在构造时的 configs 里）。不填也能跑：宿主运行时自己找，找不到按兜底值写出并标明。
-      //   这里只说清这一格的作用，不替人猜一个数。
-      const entryPicked = withPythonEntryFromScan(result ? result.call : (latest.call || null), j.python_entries, j.python_entry_suggested)
-      if (entryPicked && entryPicked.returns === 'generator' && !entryPicked.generator_sample_rate) {
+      if (result && result.call && result.call.returns === 'generator' && !result.call.generator_sample_rate) {
         const note = {
           en: 'This method yields chunks, so the return mode is set to generator. If you know the output sample rate, fill call.generator_sample_rate (Hz) under engine settings. Without it the host looks for the rate in each chunk, on the engine object, and in capabilities.output_sample_rate; when none is found it writes the audio at a fallback rate and reports that the rate was assumed.',
           zh: '这个方法逐块产出，返回方式已设为 generator。已知输出采样率时，请在引擎配置里填 call.generator_sample_rate（赫兹）。不填时宿主依次从每块产出、引擎对象与 capabilities.output_sample_rate 读取；都读不到时按兜底采样率写出，并标明该采样率为推定值。',
@@ -294,7 +308,9 @@ export default function ManifestPage ({
             next.params = params
           }
           if (!next.label && id) next.label = id
-          if (next.contract_version === undefined) next.contract_version = 2
+          if (next.contract_version === undefined && spec?.contractVersion !== undefined) {
+            next.contract_version = spec.contractVersion
+          }
           // 顶层声明只补空缺：多权重位与输出格式是使用者可改的决定，
           //   已经写过的那份不拿扫描建议覆盖。
           const patch = merged.manifestPatch || {}
@@ -384,6 +400,8 @@ export default function ManifestPage ({
             onGroupChange={setGroup}
             scope={{ basis: scope.basis, outside: scope.outside,
               shown: scope.params.length, total: grouped.length }}
+            excluded={excluded} isExcludedUsed={excludedUsed}
+            onAddExcluded={addExcluded}
             listAll={poolAll} onListAll={setPoolAll}
             busy={busy} err={scanErr} />
         }
@@ -394,6 +412,7 @@ export default function ManifestPage ({
             {/* 身份条在最上面：选引擎、扫描或读取、路径、保存，一行说完。 */}
             <EngineIdentity
               manifest={manifest || {}} onChange={onManifest}
+              contractVersion={spec?.contractVersion}
               facts={engineState}
               onScan={doScan} scanBusy={busy} scanned={!!scan}
               diag={diag} onSaved={onSaved}
@@ -431,6 +450,7 @@ export default function ManifestPage ({
                 autofill={autofill} selectedParam={selected}
                 entryCandidates={scan && scan.entry_candidates}
                 pythonEntries={scan && scan.python_entries}
+                bindCandidates={scan && scan.bind_candidates}
                 positionals={scan && scan.positionals}
                 scanned={shapeSource}
                 poolParams={params}

@@ -154,5 +154,117 @@ test('torchcodec 探测与安装步的 uv 前缀必须是完整解析前缀（py
   assert.ok(at > 0, `安装步形状异常：${codecRun.argv.join(' ')}`)
   assert.deepStrictEqual(seen[0].uvPrefix, codecRun.argv.slice(0, at),
     '探测收到的 uv 前缀必须与实际执行的前缀一致（完整 python -m uv）')
-  assert.deepStrictEqual(codecRun.argv.slice(at, at + 3), ['pip', 'install', 'torchcodec'])
+  // 目标解释器必须写进命令：不带 -p 时 uv 装的是平台自己的虚拟环境，
+  //   而自检验的是引擎环境，界面只会报「装到了别处」。
+  assert.deepStrictEqual(codecRun.argv.slice(at, at + 2), ['pip', 'install'])
+  const pAt = codecRun.argv.indexOf('-p')
+  assert.ok(pAt > at, `torchcodec 步缺少目标解释器：${codecRun.argv.join(' ')}`)
+  // 落点按相对 .venv 的路径判：Windows 是 Scripts\python.exe，POSIX 是 bin/python。
+  const pyRel = path.relative(path.join(root, 'engines', 'codecprefix', '.venv'), codecRun.argv[pAt + 1])
+  assert.match(pyRel, /^(?:Scripts[\\/]python\.exe|bin[\\/]python)$/,
+    `目标解释器必须落在该引擎自己的 .venv 里：${codecRun.argv[pAt + 1]}`)
+  assert.strictEqual(codecRun.argv[pAt + 2], 'torchcodec')
+})
+
+test('装上的 torchaudio 还不到 2.9：不补装 torchcodec，自检也不要求它', async () => {
+  const { root } = mkEngine('oldta', 'torch\ntorchaudio\n')
+  const ran = []
+  const r = await envMod.runEnv({
+    id: 'oldta', root, execute: true, manifest: {},
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push({ argv: argv.slice() })
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchaudioVersion: () => ({ major: 2, minor: 8 }),
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  assert.ok(!ran.some((s) => s.argv.includes('torchcodec')),
+    `torchaudio 2.8 由它自己解码，不该再补装：${JSON.stringify(ran.map((s) => s.argv.join(' ')))}`)
+  assert.deepStrictEqual(r.envCheck.mods, ['torch', 'torchaudio'],
+    '用不上的包不能算进自检，否则第二步永远卡在红上')
+  const skipped = r.stepsRun.find((s) => s.code === 'SKIPPED' && /torchaudio 2\.8/.test(s.output || ''))
+  assert.ok(skipped, '跳过这一步要写清原因，不能让界面看起来像漏装')
+})
+
+test('装上的 torchaudio 是 2.9：照常补装，并带上目标解释器', async () => {
+  const { root } = mkEngine('newta', 'torch\ntorchaudio\n')
+  const ran = []
+  const r = await envMod.runEnv({
+    id: 'newta', root, execute: true, manifest: {},
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push({ argv: argv.slice() })
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchaudioVersion: () => ({ major: 2, minor: 9 }),
+    probeTorchcodec: () => ({ ok: true, channel: 'pypi', version: null }),
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  const codec = ran.find((s) => s.argv.includes('torchcodec'))
+  assert.ok(codec, '2.9 起解码走 torchcodec，这一步必须执行')
+  const pAt = codec.argv.indexOf('-p')
+  assert.ok(pAt > 0, `补装必须指定目标解释器：${codec.argv.join(' ')}`)
+  const pyRel = path.relative(path.join(root, 'engines', 'newta', '.venv'), codec.argv[pAt + 1])
+  assert.match(pyRel, /^(?:Scripts[\\/]python\.exe|bin[\\/]python)$/,
+    `目标解释器必须落在该引擎自己的 .venv 里：${codec.argv[pAt + 1]}`)
+})
+
+test('包装上了但 import 失败：结论是「加载失败」，不许再叫使用者补装', async () => {
+  const { root } = mkEngine('abimiss', 'torch\n')
+  const r = await envMod.runEnv({
+    id: 'abimiss', root, execute: true, manifest: {},
+    runStep: okStep,
+    probeImport: (rt, id, mod) => (mod === 'torch'
+      ? { ok: false, mod, code: 'IMPORT_FAILED',
+        detail: 'OSError: Could not load libtorchcodec.' }
+      : { ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.strictEqual(r.ok, false)
+  assert.strictEqual(r.code, 'ENGINE_ENV_IMPORT_FAILED',
+    '装上了但加载不了，与「没装上」是两件事，处置也不同')
+  assert.match(r.errorZh, /已经装进/)
+  assert.ok(!/装到了别处/.test(r.errorZh),
+    '装载失败时再建议补装一次，只会让人反复重装同一个包')
+  assert.match(r.errorZh, /Could not load libtorchcodec/)
+})
+
+test('换后端的 torch 系安装：把 torch 钉到 torchaudio 的同一档，不各挑最新', async () => {
+  const { root } = mkEngine('pinpair', 'numpy\ntorch\ntorchaudio\n')
+  const ran = []
+  const r = await envMod.runEnv({
+    id: 'pinpair', root, execute: true, manifest: {},
+    backend: 'ipex', recommendedBackend: 'ipex',
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push(argv.slice())
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchPair: () => ({ version: '2.11.1', minor: '2.11' }),
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  const step = ran.find((a) => a.includes('torchaudio') && a.includes('--index-url'))
+  assert.ok(step, `换后端那一步必须执行：${JSON.stringify(ran.map((a) => a.join(' ')))}`)
+  assert.ok(step.includes('torch==2.11.*'),
+    `torch 应钉到 torchaudio 的同一档，否则两者各挑最新就会错配：${step.join(' ')}`)
+  assert.ok(step.includes('--reinstall-package') && step[step.indexOf('--reinstall-package') + 1] === 'torch',
+    '重装标记后面的包名不能被改写成版本串')
+})
+
+test('问不到索引上的 torchaudio 版本时照原命令装，不猜版本', async () => {
+  const { root } = mkEngine('pinpair2', 'numpy\ntorch\ntorchaudio\n')
+  const ran = []
+  await envMod.runEnv({
+    id: 'pinpair2', root, execute: true, manifest: {},
+    backend: 'ipex', recommendedBackend: 'ipex',
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push(argv.slice())
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchPair: () => null,
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  const step = ran.find((a) => a.includes('torchaudio') && a.includes('--index-url'))
+  assert.ok(step, '换后端那一步仍要执行')
+  assert.ok(!step.some((a) => /^torch==/.test(a)),
+    `问不到版本时不许猜一个钉上去：${step.join(' ')}`)
 })

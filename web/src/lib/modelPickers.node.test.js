@@ -1,6 +1,6 @@
 // 模型下拉候选的守卫测试。
 //
-// 三条最要紧的：二维筛选（别的角色的模型不出现在下拉里）、
+// 三条最要紧的：候选跨全部角色加底模（底模那一组永远在最前）、
 // 一个模型位就长一个下拉（不是两个里空一个）、代码不出现任何引擎 id 或模型位名字。
 // 这些是 ESM，`node --test` 直接跑得动（import 带 .js 后缀，见 engines.js 顶部注释）。
 import test from 'node:test'
@@ -10,13 +10,12 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 import {
-  slotsOf, assetIdFromModelPath, ownerOfPath, candidatesForSlot,
-  flattenGroups, itemLabel, reconcileSelection, modelNotesFor,
+  slotsOf, ownerOfPath, candidatesForSlot,
+  flattenGroups, itemLabel, slotSummaryLabel, reconcileSelection, modelNotesFor,
   enginesInMeta, modelsFromMeta, countModelsInMeta, modelCountsByEngine,
   weightsToSend, weightsFromParams, anySlotSwitchable, slotsNeedingRelaunch,
-  launchWeightsToSend,
-  voicesForEngine, describeGeneration,
-  paramsSummaryOf } from './modelPickers.pure.js'
+  launchWeightsToSend, describeGeneration,
+  paramsSummaryOf, compareModelLabel } from './modelPickers.pure.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -90,71 +89,54 @@ test('接口没吐 applies_at ⇒ 兜底 launch（⛔ 不兜底成"能热换"）
   assert.deepEqual(slotsNeedingRelaunch(s), ['a', 'b'])
 })
 
-test('⭐ 一条规则：候选只来自当前选中的这个角色', () => {
-  const g = candidatesForSlot(ASSETS, 'enj-two', 'alpha', 'Alice')
-  assert.deepEqual(g.map(x => x.voiceId), ['Alice'])
-  assert.ok(!g.some(x => x.voiceId === 'Bob'), 'Bob 的权重不该出现在 Alice 的下拉里')
+test('⭐ 一条规则：候选是这台引擎在这个位上跨全部角色的模型', () => {
+  const g = candidatesForSlot(ASSETS, 'enj-two', 'alpha')
+  assert.deepEqual(g.map(x => x.voiceId), ['__base__', 'Alice', 'Bob'])
+  assert.ok(g.some(x => x.voiceId === 'Bob'), 'Bob 的权重也要在清单里：权重与参考音频已解耦')
 })
 
-// 底模是一个正经的虚拟角色（voiceId 为 __base__），不是任何角色的附属：
-// 它在别人的下拉里再出现一次，就是同一份权重的第二个入口，
-// 而且那个入口会让历史记录说「用的是 Alice」。
-test('⛔ 底模不出现在别的角色下面；选中它自己时照常出现且在最前', () => {
-  for (const who of ['Alice', 'Bob']) {
-    const g = candidatesForSlot(ASSETS, 'enj-two', 'alpha', who)
-    assert.ok(!g.some(x => x.builtin), `${who} 的下拉里不该有底模`)
+// 底模是一个来源无关的虚拟角色（voiceId 为 __base__），不属于任何角色：
+// 每台引擎的每个下拉都该有它，而且永远排在最前。
+test('⭐ 底模在每个位的下拉里都出现，且永远是第一组', () => {
+  for (const [engineId, slotName] of [['enj-two', 'alpha'], ['enj-one', 'solo']]) {
+    const g = candidatesForSlot(ASSETS, engineId, slotName)
+    assert.equal(g[0].builtin, true)
+    assert.equal(g[0].voiceId, '__base__')
   }
-  const b = candidatesForSlot(ASSETS, 'enj-two', 'alpha', '__base__')
-  assert.equal(b[0].builtin, true)
-  assert.equal(b[0].voiceId, '__base__')
 })
 
 test('⭐ 一个模型位的引擎，就长一个下拉', () => {
   const slots = slotsOf(ONE_SLOT)
   assert.equal(slots.length, 1)
-  const g = candidatesForSlot(ASSETS, 'enj-one', 'solo', 'Alice')
+  const g = candidatesForSlot(ASSETS, 'enj-one', 'solo')
   const flat = flattenGroups(g)
-  assert.equal(flat.length, 1)                      // 只有 Alice 自己微调的
-  assert.ok(!flat.some(i => i.name === 'base-solo'), '底模不在角色的下拉里')
+  assert.equal(flat.length, 2)                      // 底模一份 + Alice 自己微调的一份
   // 整个目录就是一份候选：平台不筛后缀，目录也能当模型。
-  const base = flattenGroups(candidatesForSlot(ASSETS, 'enj-one', 'solo', '__base__'))
-  assert.equal(base.find(i => i.name === 'base-solo').is_dir, true)
+  assert.equal(flat.find(i => i.name === 'base-solo').is_dir, true)
 })
 
-test('空的位不出现（目录建了但里面没东西 ≠ 有模型）', () => {
-  const g = candidatesForSlot(ASSETS, 'enj-two', 'beta', 'Alice')
-  assert.deepEqual(g, [])   // Alice 的 beta 是空数组，底模也不再来补位
+test('空的位不出现（角色那份是空数组 ⇒ 这个角色不贡献分组，不是这个位没有候选）', () => {
+  const g = candidatesForSlot(ASSETS, 'enj-two', 'beta')
+  assert.deepEqual(g.map(x => x.voiceId), ['__base__'])   // Alice 的 beta 是空数组，底模还有 base-b
 })
 
-test('这台引擎在这个角色下一个模型都没有 ⇒ 空（⛔ 不拿底模顶上）', () => {
-  assert.deepEqual(candidatesForSlot(ASSETS, 'enj-one', 'solo', 'Bob'), [])
-  assert.deepEqual(candidatesForSlot(ASSETS, 'enj-nope', 'solo', '__base__'), [])
-  assert.deepEqual(candidatesForSlot(ASSETS, 'enj-two', '不存在的位', 'Alice'), [])
-  assert.deepEqual(candidatesForSlot(null, 'enj-two', 'alpha', 'Alice'), [])
-  assert.deepEqual(candidatesForSlot(ASSETS, '', 'alpha', 'Alice'), [])
-})
-
-test('从路径倒推角色：三层结构认，素材路径不认，底模不认', () => {
-  assert.equal(assetIdFromModelPath('D:/p/assets/Alice/models/enj-two/alpha/x.ckpt'), 'Alice')
-  assert.equal(assetIdFromModelPath('assets/Alice/models/enj-two/alpha/x.ckpt'), 'Alice')
-  // 反斜杠（Windows）同样认
-  assert.equal(assetIdFromModelPath('D:\\p\\assets\\Alice\\models\\enj-one\\solo\\d\\w.pth'), 'Alice')
-  // 素材不分引擎，也不在 models/ 下：不能被认成模型
-  assert.equal(assetIdFromModelPath('assets/Alice/raw/a.wav'), '')
-  assert.equal(assetIdFromModelPath('assets/Alice/models/enj-two/alpha'), '')  // 少一层，位下面没东西
-  // 底模不在 assets/ 下
-  assert.equal(assetIdFromModelPath('/w/enj-one/x'), '')
-  assert.equal(assetIdFromModelPath(null), '')
+test('真的一个候选都没有 ⇒ 空数组（引擎不存在 / 位不存在 / 清单为空）', () => {
+  assert.deepEqual(candidatesForSlot(ASSETS, 'enj-nope', 'solo'), [])
+  assert.deepEqual(candidatesForSlot(ASSETS, 'enj-two', '不存在的位'), [])
+  assert.deepEqual(candidatesForSlot(null, 'enj-two', 'alpha'), [])
+  assert.deepEqual(candidatesForSlot(ASSETS, '', 'alpha'), [])
 })
 
 test('⭐ 属于谁，看它在不在清单里，不看路径长什么样', () => {
-  const b = candidatesForSlot(ASSETS, 'enj-one', 'solo', '__base__')
+  const g = candidatesForSlot(ASSETS, 'enj-one', 'solo')
   // 底模路径没有任何「我是底模」的特征，照样认得出来
-  assert.deepEqual(ownerOfPath(b, '/w/enj-one'), { voiceId: '__base__', displayName: 'Base', builtin: true })
-  const g = candidatesForSlot(ASSETS, 'enj-one', 'solo', 'Alice')
+  assert.deepEqual(ownerOfPath(g, '/w/enj-one'), { voiceId: '__base__', displayName: 'Base', builtin: true })
   assert.equal(ownerOfPath(g, 'assets/Alice/models/enj-one/solo/alice-solo').voiceId, 'Alice')
   assert.equal(ownerOfPath(g, '/不在清单里/的/路径'), null)
   assert.equal(ownerOfPath(g, ''), null)
+  // 跨角色的候选也在同一份清单里：Bob 的权重认得出是 Bob 的
+  const full = candidatesForSlot(ASSETS, 'enj-two', 'alpha')
+  assert.equal(ownerOfPath(full, 'assets/Bob/models/enj-two/alpha/bob-a.ckpt').voiceId, 'Bob')
 })
 
 test('标签：有 steps / version 才贴，没有就只有名字', () => {
@@ -178,10 +160,37 @@ test('标签：候选不完整就在那一行上说，⛔ "说不出来"不许�
     'm (step 8 · ⚠ 缺 1 项)')
 })
 
+// 摘要行要说出每个位的权重来自谁：下拉的分组标题看得见，合上的下拉和摘要行看不见。
+test('⭐ 摘要：权重来自别的角色 ⇒ 写上那个角色的名字', () => {
+  const g = candidatesForSlot(ASSETS, 'enj-two', 'alpha')
+  const bob = flattenGroups(g).find(i => i.path === 'assets/Bob/models/enj-two/alpha/bob-a.ckpt')
+  assert.equal(slotSummaryLabel(g, bob, 'Alice'), 'Bob · bob-a.ckpt')
+})
+
+test('摘要：权重就是当前角色的 ⇒ 只写候选名，不重复角色名', () => {
+  const g = candidatesForSlot(ASSETS, 'enj-two', 'alpha')
+  const alice = flattenGroups(g).find(i => i.path === 'assets/Alice/models/enj-two/alpha/alice-a.ckpt')
+  assert.equal(slotSummaryLabel(g, alice, 'Alice'), itemLabel(alice))
+})
+
+test('摘要：选中角色却用着底模 ⇒ 底模的名字也要写出来', () => {
+  const g = candidatesForSlot(ASSETS, 'enj-one', 'solo')
+  const base = flattenGroups(g).find(i => i.path === '/w/enj-one')
+  assert.equal(slotSummaryLabel(g, base, 'Alice'), `Base · ${itemLabel(base)}`)
+})
+
+test('摘要：item 为空 ⇒ 空串；路径不在清单里 ⇒ 不编一个归属出来', () => {
+  const g = candidatesForSlot(ASSETS, 'enj-two', 'alpha')
+  assert.equal(slotSummaryLabel(g, null, 'Alice'), '')
+  assert.equal(slotSummaryLabel(g, undefined, 'Alice'), '')
+  const orphan = { name: 'x.ckpt', path: '/不在清单里/x.ckpt' }
+  assert.equal(slotSummaryLabel(g, orphan, 'Alice'), itemLabel(orphan))
+})
+
 // 空下拉必须解释自己为什么空
 test('后端的诊断按 引擎 × 角色 取出来，⛔ 前端不拼话', () => {
   const assets = [
-    { voiceId: 'base', builtin: true, models: {}, model_notes: [{ engine: 'e1', code: 'x', text: '不该被拿到' }] },
+    { voiceId: 'base', builtin: true, models: {}, model_notes: [{ engine: 'e1', code: 'no_scan_file', text: '底模这一栏的空法' }] },
     { voiceId: 'Alice', models: {}, model_notes: [
       { engine: 'e1', code: 'whole_dir_as_candidate', text: '第一句' },
       { engine: 'e2', code: 'loose_files', text: '别台引擎的' },
@@ -196,34 +205,79 @@ test('后端的诊断按 引擎 × 角色 取出来，⛔ 前端不拼话', () =
   assert.deepEqual(modelNotesFor(assets, 'e1', 'Nobody'), [])
   assert.deepEqual(modelNotesFor(assets, '', 'Alice'), [])
   assert.deepEqual(modelNotesFor(null, 'e1', 'Alice'), [])
-  // 底模那一条不是谁的资产，它的话不许被当成当前角色的
-  assert.deepEqual(modelNotesFor(assets, 'e1', 'base'), [])
+  // 底模那一行也要能拿到它自己的话：它的下拉空了，界面同样得说为什么
+  assert.deepEqual(modelNotesFor(assets, 'e1', 'base').map(n => n.text), ['底模这一栏的空法'])
+  assert.deepEqual(modelNotesFor(assets, 'e2', 'base'), [], '按引擎筛，别台引擎的话不许挂过来')
+  // 反过来也成立：底模那一条不是当前角色的资产，它的话不许串到角色那一栏
+  assert.deepEqual(modelNotesFor(assets, 'e1', 'Alice').map(n => n.text), ['第一句'])
 })
 
 test('还有效的旧选择要留住（异步刷新不许把用户刚挑的弹回第一条）', () => {
   const slots = slotsOf(TWO_SLOT)
-  const groups = { alpha: candidatesForSlot(ASSETS, 'enj-two', 'alpha', 'Alice'), beta: candidatesForSlot(ASSETS, 'enj-two', 'beta', 'Alice') }
-  const keep = reconcileSelection(slots, groups, { alpha: 'assets/Alice/models/enj-two/alpha/alice-a.ckpt' })
+  const groups = { alpha: candidatesForSlot(ASSETS, 'enj-two', 'alpha'), beta: candidatesForSlot(ASSETS, 'enj-two', 'beta') }
+  const keep = reconcileSelection(slots, groups, { alpha: 'assets/Alice/models/enj-two/alpha/alice-a.ckpt' }, 'Alice')
   assert.equal(keep.alpha, 'assets/Alice/models/enj-two/alpha/alice-a.ckpt')
 })
 
 test('⛔ 失效的旧选择必须换掉（换引擎后不许把别人的权重发出去）', () => {
   const slots = slotsOf(ONE_SLOT)
-  const groups = { solo: candidatesForSlot(ASSETS, 'enj-one', 'solo', 'Alice') }
-  const out = reconcileSelection(slots, groups, { solo: 'assets/Alice/models/enj-two/alpha/alice-a.ckpt' })
+  const groups = { solo: candidatesForSlot(ASSETS, 'enj-one', 'solo') }
+  const out = reconcileSelection(slots, groups, { solo: 'assets/Alice/models/enj-two/alpha/alice-a.ckpt' }, 'Alice')
   assert.notEqual(out.solo, 'assets/Alice/models/enj-two/alpha/alice-a.ckpt')
-  // 退回这个角色自己的第一条：不再退回底模（底模已经不在别人的下拉里）
+  // 底模也在清单里，但当前角色有自己的候选时先取自己那一份，不退回底模
   assert.equal(out.solo, 'assets/Alice/models/enj-one/solo/alice-solo')
 })
 
 test('候选是空的时候选择就是空字符串，不是 undefined', () => {
-  const out = reconcileSelection(slotsOf(ONE_SLOT), { solo: [] }, null)
+  const out = reconcileSelection(slotsOf(ONE_SLOT), { solo: [] }, null, 'Alice')
   assert.equal(out.solo, '')
 })
 
 test('default 标记优先于第一条', () => {
   const groups = { solo: [{ voiceId: 'A', displayName: 'A', items: [{ name: 'x', path: 'p1' }, { name: 'y', path: 'p2', default: true }] }] }
-  assert.equal(reconcileSelection(slotsOf(ONE_SLOT), groups, null).solo, 'p2')
+  assert.equal(reconcileSelection(slotsOf(ONE_SLOT), groups, null, 'A').solo, 'p2')
+})
+
+// 底模带着 default 标记（后端就是这么发的），当前角色自己那份没有。
+// 展示顺序底模在最前，默认选择却要先取当前角色自己的：两种顺序混成一个，
+// 选 Alice 也会先落到底模上，声音是预训练的，而且不报错。
+const DEFAULT_GROUPS = {
+  solo: [
+    { voiceId: '__base__', displayName: 'Base', builtin: true, items: [{ name: 'base-solo', path: '/w/base-solo', default: true }] },
+    { voiceId: 'Alice', displayName: 'Alice', items: [{ name: 'alice-solo', path: 'assets/Alice/models/enj-one/solo/alice-solo' }] },
+  ],
+}
+
+test('⭐ 默认选择先取当前角色自己那一组，⛔ 不是排在最前的底模', () => {
+  assert.equal(reconcileSelection(slotsOf(ONE_SLOT), DEFAULT_GROUPS, null, 'Alice').solo,
+    'assets/Alice/models/enj-one/solo/alice-solo')
+})
+
+test('不传 voiceId 时按整份清单取 default（底模在最前且带标记 ⇒ 底模）', () => {
+  assert.equal(reconcileSelection(slotsOf(ONE_SLOT), DEFAULT_GROUPS, null).solo, '/w/base-solo')
+})
+
+test('当前角色在这个位没有候选 ⇒ 退回整份清单的 default，再退回第一条', () => {
+  assert.equal(reconcileSelection(slotsOf(ONE_SLOT), DEFAULT_GROUPS, null, 'Bob').solo, '/w/base-solo')
+  const noDefault = { solo: [
+    { voiceId: '__base__', displayName: 'Base', builtin: true, items: [{ name: 'b', path: '/w/b' }] },
+    { voiceId: 'Alice', displayName: 'Alice', items: [{ name: 'a', path: '/w/a' }] },
+  ] }
+  assert.equal(reconcileSelection(slotsOf(ONE_SLOT), noDefault, null, 'Bob').solo, '/w/b')
+})
+
+test('⭐ 跨角色挑的旧选择仍然有效 ⇒ 留住（刷新不许把用户挑的弹回去）', () => {
+  const groups = { solo: [
+    { voiceId: '__base__', displayName: 'Base', builtin: true, items: [{ name: 'base-solo', path: '/w/base-solo', default: true }] },
+    { voiceId: 'Alice', displayName: 'Alice', items: [{ name: 'alice-solo', path: '/w/alice-solo' }] },
+    { voiceId: 'Bob', displayName: 'Bob', items: [{ name: 'bob-solo', path: '/w/bob-solo' }] },
+  ] }
+  assert.equal(reconcileSelection(slotsOf(ONE_SLOT), groups, { solo: '/w/bob-solo' }, 'Alice').solo, '/w/bob-solo')
+})
+
+test('⛔ 失效的旧选择照样换掉（跨角色留得住的前提是它还在清单里）', () => {
+  assert.equal(reconcileSelection(slotsOf(ONE_SLOT), DEFAULT_GROUPS, { solo: '/w/gone' }, 'Alice').solo,
+    'assets/Alice/models/enj-one/solo/alice-solo')
 })
 
 const SEND_SLOTS = [
@@ -332,71 +386,6 @@ test('⛔ 老的 checkpoints 键一个字都不读（读到了说明还在吃老
   assert.deepEqual(enginesInMeta(legacy), [])
   assert.equal(countModelsInMeta(legacy), 0)
   assert.deepEqual(modelCountsByEngine(legacy), [])
-})
-
-// 音色下拉：底模 ∪「每个位都有自己模型」的角色
-
-const VOICES = [
-  { id: 'base', display_name: 'Base model', builtin: true },
-  { id: 'alice', display_name: 'Alice' },
-  { id: 'bob', display_name: 'Bob' },
-  { id: 'carol', display_name: 'Carol' },
-]
-
-// alice：两个位都有；bob：只有一个位；carol：这台引擎下什么都没有。
-const ASSETS_2SLOT = [
-  { voiceId: '__base__', displayName: 'Base', builtin: true, models: { e1: { a: [{ path: 'p' }], b: [{ path: 'q' }] } } },
-  { voiceId: 'alice', displayName: 'Alice', models: { e1: { a: [{ path: '1' }], b: [{ path: '2' }] } } },
-  { voiceId: 'bob', displayName: 'Bob', models: { e1: { a: [{ path: '3' }] } } },
-  { voiceId: 'carol', displayName: 'Carol', models: { e2: { a: [{ path: '4' }] } } },
-]
-const SLOTS2 = [{ name: 'a' }, { name: 'b' }]
-
-test('底模永远在，且只留每个位都有自己模型的角色', () => {
-  const got = voicesForEngine(VOICES, ASSETS_2SLOT, 'e1', SLOTS2)
-  assert.deepEqual(got.map(v => v.id), ['base', 'alice'])
-})
-
-test('⛔ 只有一半模型的角色不列（半个模型是特殊需求，不在这里照顾）', () => {
-  const got = voicesForEngine(VOICES, ASSETS_2SLOT, 'e1', SLOTS2)
-  assert.ok(!got.some(v => v.id === 'bob'))
-})
-
-test('别的引擎下有模型不算数', () => {
-  const got = voicesForEngine(VOICES, ASSETS_2SLOT, 'e1', SLOTS2)
-  assert.ok(!got.some(v => v.id === 'carol'))
-  assert.deepEqual(voicesForEngine(VOICES, ASSETS_2SLOT, 'e2', [{ name: 'a' }]).map(v => v.id),
-    ['base', 'carol'])
-})
-
-test('一个位的引擎：谁在这个位上有模型谁就在', () => {
-  const got = voicesForEngine(VOICES, ASSETS_2SLOT, 'e1', [{ name: 'a' }])
-  assert.deepEqual(got.map(v => v.id), ['base', 'alice', 'bob'])
-})
-
-test('这台引擎下谁都没有模型 ⇒ 只剩底模那一条（不是空下拉）', () => {
-  const got = voicesForEngine(VOICES, ASSETS_2SLOT, 'e9', [{ name: 'a' }])
-  assert.deepEqual(got.map(v => v.id), ['base'])
-})
-
-test('⚠ 名片一个模型位都没写 ⇒ 不筛，全列', () => {
-  assert.deepEqual(voicesForEngine(VOICES, ASSETS_2SLOT, 'e1', []).map(v => v.id),
-    ['base', 'alice', 'bob', 'carol'])
-})
-
-test('还不知道是哪台引擎 ⇒ 不筛（⛔ 别在加载中途把人清空）', () => {
-  assert.equal(voicesForEngine(VOICES, ASSETS_2SLOT, null, SLOTS2).length, 4)
-})
-
-test('空位/空表都不炸', () => {
-  assert.deepEqual(voicesForEngine(null, null, 'e1', SLOTS2), [])
-  assert.deepEqual(voicesForEngine(VOICES, null, 'e1', SLOTS2).map(v => v.id), ['base'])
-  assert.deepEqual(voicesForEngine(VOICES, [{ voiceId: 'alice', models: { e1: { a: [], b: [{ path: '2' }] } } }], 'e1', SLOTS2).map(v => v.id), ['base'])
-})
-
-test('顺序照抄音色清单，不重排', () => {
-  const got = voicesForEngine(VOICES, ASSETS_2SLOT, 'e1', [{ name: 'a' }])
-  assert.deepEqual(got.map(v => v.id), ['base', 'alice', 'bob'])
 })
 
 // 一种形状：一条 IndexTTS2 的记录印着
@@ -535,4 +524,26 @@ test('值为 undefined 的键不算一条', () => {
   const r = paramsSummaryOf({ a: 1, b: undefined }, null)
   assert.equal(r.count, 1)
   assert.equal(r.short, 'a 1')
+})
+
+// 表头摘要按名片的位长说，不写死两个位。三台引擎的第三位必须出现在这里。
+test('⭐ 摘要按位逐个拼：三位的引擎第三位也在，预置组合仍用它的 label', () => {
+  const models = [
+    { voiceId: 'V1', voiceName: 'Alice', label: 'Preset A', weights: { a: 'a.ckpt', b: 'b.ckpt', c: 'c.ckpt' }, slotMeta: {} },
+    { voiceId: 'V2', voiceName: 'Bob', weights: { a: 'a2.ckpt' }, slotMeta: { a: { name: 'A2' } } },
+    { voiceId: 'V3', voiceName: 'Carol', weights: { b: 'b3.ckpt' }, slotMeta: { b: { name: 'B3', version: 'v2' } } },
+    { voiceId: 'V4', voiceName: 'Dave', weights: { c: 'c4.ckpt' }, slotMeta: { c: { name: 'C4', steps: 8 } } },
+  ]
+  const slots = ['a', 'b', 'c']
+  // 同一角色的三种位都齐 ⇒ 报预置组合的名字。
+  assert.equal(compareModelLabel(slots, { a: 'a.ckpt', b: 'b.ckpt', c: 'c.ckpt' }, models, 'V1'), 'Preset A')
+  // 跨角色混搭：三位都在摘要里，各自带上自己的注记。
+  const label = compareModelLabel(slots, { a: 'a2.ckpt', b: 'b3.ckpt', c: 'c4.ckpt' }, models, 'V2')
+  assert.ok(label.includes('Bob / A2'), label)
+  assert.ok(label.includes('Carol / B3 [v2]'), label)
+  assert.ok(label.includes('Dave / C4 (8)'), label)
+  // 某一位没有候选 ⇒ 那一位不出现，不编名字。
+  const two = compareModelLabel(['a', 'b'], { a: 'a2.ckpt', b: '(none)' }, models, 'V2')
+  assert.equal(two, 'Bob / A2')
+  assert.equal(compareModelLabel(slots, {}, models, 'V2'), null)
 })

@@ -8,6 +8,7 @@ import { UndoClone } from './UndoClone'
 import { loadSession, saveSession } from './useInstallSession'
 import Select from '../../../web/src/components/common/Select'
 import { BOX, BOX_GAP } from './boxStyle'
+import EnvPackagesPanel from './EnvPackagesPanel'
 
 // 向导第 2 步：给这台引擎装 Python 依赖。
 // 本机检测、装法与将要执行的命令都来自 /wizard/env 的计划（execute:false）；
@@ -144,7 +145,7 @@ export {
   declaredVersion, splitSpec, finalSpec, choiceLines,
 }
 
-export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, onNext, done }) {
+export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, onNext, done, active = true }) {
   const { t, lang } = useT()
   const engineId = state.id
   const url = state.repoUrl || ''
@@ -311,12 +312,10 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
       })
       const j = await r.json().catch(() => null)
       if (j && j.ok) {
-        setResetNote(j.venvRemoved
-          ? t('Cleared the record and removed engines/' + targetId + '/.venv. '
-            + 'Press Install to rebuild from a clean environment.',
-            '已清除完成记录并删除 engines/' + targetId + '/.venv，点「安装」从干净环境重装。')
-          : t('Cleared the record. There was no .venv on disk, so nothing was removed.',
-            '已清除完成记录；磁盘上没有 .venv，没有目录被删。'))
+        setResetNote(t('Cleared the record. The next install clears engines/' + targetId + '/.venv '
+          + 'and rebuilds it on the selected Python version. Source code and cached wheels are kept.',
+          '已清除完成记录；下一次安装会清空 engines/' + targetId + '/.venv，'
+          + '按所选 Python 版本重建。源码与已下载的依赖包保留。'))
         if (onReload) onReload()
       } else {
         setResetNote(t((j && j.error) || 'Reset failed; the record is unchanged.',
@@ -701,6 +700,20 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
                     ))}
                   </Select>
                   <p className="field-hint" style={{ marginTop: 'var(--sp-6)' }}>
+                    {preview.python_version_installed
+                      && preview.python_version_installed !== (pythonVersion || preview.python_version) ? (
+                        <span>
+                          {t(`This engine already has an environment on Python ${preview.python_version_installed}. `
+                            + `Only "rebuild from scratch" switches it to ${pythonVersion || preview.python_version}; `
+                            + 're-running the remaining steps keeps the existing one.',
+                            `该引擎已有一个 Python ${preview.python_version_installed} 的环境。`
+                            + `只有「从头重装本步」才会换成 ${pythonVersion || preview.python_version}，`
+                            + '只重跑后续步骤时仍用现有的这一个。')}
+                        </span>
+                      ) : null}
+                    {preview.python_version_installed
+                      && preview.python_version_installed !== (pythonVersion || preview.python_version)
+                      ? <br /> : null}
                     {preview.python_version_declared
                       ? t(`The engine declares ${preview.python_version_declared}. A declaration `
                         + 'means upstream tested that range, not that every dependency ships a wheel '
@@ -744,6 +757,8 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
 
             </div>
           </div>
+
+          <EnvPackagesPanel id={targetId} active={active} />
 
           {/* 框二：安装命令。展示「安装会执行的核心命令」（创建环境 / 装依赖 / 装 Torch），
               每步带一句注释；下面是真跑时的逐条结果，再下面是总览与提示。
@@ -1032,20 +1047,9 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
         </div>
       )}
 
-      {/* 下一步：只在这一步真正完成后出现（done 来自真实产物，不是本次会话结果），
-          与第 1 步同一个原则：跳转是使用者自己的决定，装完不自动跳。
-          放在结论条下面、安装区上面：既不挡着「还能重新跑」的操作，
-          也不用在装完之后非要滚到流程条顶部去点下一台。 */}
-      {done && !busy && onNext && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12, marginBottom: 12 }}>
-          <button className="btn btn-primary btn-sm" type="button" onClick={onNext}>
-            {t('Next', '下一步')}
-          </button>
-        </div>
-      )}
-
-      {/* 三个按钮一行，从左到右：从头重装本步、撤销克隆、安装（主操作靠最右）。
-          两个按钮的说明放在按钮行下方的分隔线里，竖排作引注。
+      {/* 四个按钮一行，从左到右：从头重装本步、撤销克隆、安装、下一步。
+          「下一步」只在真实产物判完成时出现（done 不是本次会话结果），装完不自动跳。
+          破坏性操作的说明放在按钮行下方的分隔线里，竖排作引注。
           RiskUnlock 自己就是「提示 + 勾选 + 按钮」三块，
             不能再把三块各自塞成并排的列（那会把提示拆成并排的两列）。 */}
       <RiskUnlock stepKey="env" unlocked={unlocked} onUnlock={setUnlocked}>
@@ -1064,9 +1068,9 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
             alignItems: 'center',
             justifyContent: 'flex-end',
           }}>
-            {/* 从头重装本步：只清「哪些步骤算做完了」这份记录
-                （.wizard-install.json 的 env 段），
-                不删引擎目录里的源码，也不删已装依赖。 */}
+            {/* 从头重装本步：清掉「哪些步骤算做完了」的记录，并删掉
+                engines/<id>/.venv；源码与已下载的依赖包保留。
+                只清记录是不够的：下一次安装会沿用装了一半的环境。 */}
             {!busy && (
               <button className="btn btn-sm btn-danger" type="button"
                 onClick={() => setAskReset(true)}>
@@ -1087,6 +1091,13 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
               disabled={busy} onClick={onInstallClick}>
               {busy ? t('Installing…', '正在安装…') : t('Install', '安装')}
             </button>
+
+            {/* 下一步与三个操作按钮同一行，装完不必滚回流程条顶部。 */}
+            {done && !busy && onNext && (
+              <button className="btn btn-primary btn-sm" type="button" onClick={onNext}>
+                {t('Next', '下一步')}
+              </button>
+            )}
           </div>
 
           {/* 按钮的引注：分隔线之下。
@@ -1101,10 +1112,10 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
             }}>
               <div className="field-hint" style={{ maxWidth: 560 }}>
                 {t('Reinstall this step from the start: clears the record of finished steps '
-                  + 'in this step and deletes engines/<id>/.venv, so the next install builds the '
-                  + 'environment from scratch. Source code and cached wheels are kept.',
-                  '从头重装本步：清除本步的完成记录，并删除 engines/<id>/.venv，'
-                  + '下一次安装从干净的环境重装。源码与已下载的依赖包保留。')}
+                  + 'in this step; the next install clears engines/<id>/.venv and rebuilds it '
+                  + 'from scratch. Source code and cached wheels are kept.',
+                  '从头重装本步：清除本步的完成记录；下一次安装会清空 engines/<id>/.venv '
+                  + '并从干净的环境重装。源码与已下载的依赖包保留。')}
                 {resetNote && (
                   <div style={{ marginTop: 4 }}>{resetNote}</div>
                 )}
@@ -1132,11 +1143,11 @@ export default function StepDeps ({ state, prep, onFixId, onUndone, onReload, on
         danger
         busy={resetBusy}
         title={t('Reinstall this step from the start?', '从头重装本步？')}
-        message={t('This clears the record of finished steps in this step and deletes '
-          + 'engines/' + targetId + '/.venv, so the next install builds the environment from scratch. '
+        message={t('This clears the record of finished steps in this step. The next install '
+          + 'clears engines/' + targetId + '/.venv and rebuilds the environment from scratch. '
           + 'Source code and cached wheels are kept.',
-          '这会清除本步的完成记录，并删除 engines/' + targetId + '/.venv，'
-          + '下一次安装从干净的环境重装。源码与已下载的依赖包保留。')}
+          '这会清除本步的完成记录；下一次安装会清空 engines/' + targetId + '/.venv，'
+          + '从干净的环境重装。源码与已下载的依赖包保留。')}
         confirmLabel={t('Delete and reinstall', '删除环境并重装')}
         onCancel={() => { if (!resetBusy) setAskReset(false) }}
         onConfirm={doResetStep}
@@ -1412,7 +1423,7 @@ function ExtraPackages ({ rows, onChange, report, t, disabled }) {
   const rejected = (report && report.rejected) || []
   return (
     <div className="field" style={{ margin: 0 }}>
-      <label className="field-label">{t('Extra packages', '额外安装的包')}</label>
+      <label className="field-label">{t('Extra packages for this install', '本次安装额外加入的包')}</label>
       {list.map((r, i) => (
         <div key={i} className="pkg-row" style={{ display: 'flex', gap: 'var(--sp-6)', alignItems: 'center' }}>
           <input className="control" type="text" value={r.name || ''}
@@ -1447,8 +1458,8 @@ function ExtraPackages ({ rows, onChange, report, t, disabled }) {
         </p>
       )}
       <p className="field-hint" style={{ marginTop: 'var(--sp-6)' }}>
-        {t('Installed last, into this engine\'s own environment. If a name is wrong, uv reports it in the result below.',
-          '最后安装，装进这台引擎自己的环境。包名写错时，uv 的报错会显示在下面的执行结果里。')}
+        {t('Included in this install plan after the upstream dependencies. To add a package to an existing environment, use the dependency tree in step 3.',
+          '随本次安装计划追加在上游依赖之后。已安装环境需要补包时，请使用第三步依赖树中的补装入口。')}
       </p>
     </div>
   )

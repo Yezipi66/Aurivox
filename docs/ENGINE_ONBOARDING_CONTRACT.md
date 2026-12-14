@@ -22,7 +22,7 @@
 
 | 部分 | 状态 | 证据 |
 |---|---|---|
-| **推理链** | ✅ 兑现 | [实测] `fakeEngine.node.test.js` 用一台参数叫 `wobble`/`flavour`/`goose_count` 的假引擎走完整条链路 |
+| **推理链** | ✅ 兑现 | [实测] `fakeEngine.node.test.js` 用一台参数叫 `wobble`/`flavour`/`goose_count` 的假引擎走完整条链路；`synthesisService.params.node.test.js` 与 `adapter.generate.node.test.js` 用参数名与 GSV 无关的假引擎分别走 `/api/generate` 与 Flow 引擎节点 |
 | **训练链** | ⛔ **没兑现** | [实测] `lib/training/pipelineIdentity.js:62` 写死 `TRAINING_ENGINE_ID='gpt-sovits'`，位名 `gpt`/`sovits` 是 GSV 方言 |
 
 ⚠️ 报「兼容全部 TTS」时这句话必须一起说：**推理侧是真的，训练侧不是。**
@@ -345,7 +345,7 @@ A 级跑一次真合成出非空 WAV，B 级只验证宿主拿到合法响应）
 
 ---
 
-## §7 进程与内存
+## §7 进程、内存与盘上文件的读法
 
 ### 模型位：两种送法，穷举
 
@@ -370,6 +370,22 @@ A 级跑一次真合成出非空 WAV，B 级只验证宿主拿到合法响应）
 
 它只影响候选怎么列，不影响这一位怎么发给引擎；所以不写不会改变任何运行行为。
 声明了却与盘上内容对不上时，候选为空，不退回「整个底模目录」那一个候选。
+
+#### call 位怎么换：`weights[].switch`
+
+call 位本身只保证「选中的值随请求体送到」。有的引擎还要求先单独发一次换权重请求，
+这一步由名片声明：
+
+```json
+{ "name": "gpt", "param": "gpt_model", "applies_at": "call",
+  "switch": { "endpoint": "/set_gpt_weights", "query": "weights_path" } }
+```
+
+平台在每次合成前按声明发 `GET <endpoint>?<query>=<选中的值>`；同一个值已驻留就跳过。
+
+- 不写 `switch` = 平台不发额外请求，值只随请求体送。
+- ⛔ 走 stdio 的引擎不许写：值随请求体进宿主，声明了也发不出去（解析期拒绝）。
+- ⛔ 写了 `switch` 就必须有地址（`default_base_url` 或 `base_url_env`），否则解析期拒绝。
 
 ⭐ 这二分法**不问你**，从名片推：有 launch 位 ⇒ 进程=模型 ⇒ 按需起、空闲放；
 只有 call 位 ⇒ 进程是壳 ⇒ 可预热、不释放。
@@ -408,6 +424,116 @@ A 级跑一次真合成出非空 WAV，B 级只验证宿主拿到合法响应）
 
 正解是直接量起之前还剩多少。`cap` 应降级为「账本全 null 时的兜底」——
 **这是 B3，尚未执行**。
+
+### 文件名的读法与底模的清单：引擎目录下的 `scan.json`
+
+扫盘（`lib/assetScanner/`）把 `assets/<角色>/models/<引擎 id>/<权重位>/` 里的文件列出来之后，
+还能给条目补三个标签：语种、训练轮数、权重版本。语种只在角色自己没有 `meta.language`
+时用来找回它（进而决定 `prompt_lang` 与 `text_lang`，已有值始终优先）；轮数只用于界面展示；
+权重版本还要拿去查「这一版的底模在不在盘上」（生成页的底模提示按它说话）。
+同一份文件回答的第二件事是：该引擎的**全局底模目录**里，哪些文件算推理页底模下拉的候选。
+
+⚠️ **这三个标签的读法不写在平台里。** 每个引擎的文件名约定不同，写死在平台代码里
+就等于每接一台引擎改一次平台。约定由引擎自己声明，和名片同一个目录、同样的纪律：
+
+`engines/<引擎 id>/scan.json`，顶层的键只有下面这几个：
+
+| 键 | 形态 | 平台拿它做什么 |
+|---|---|---|
+| `language_from_name` | 正则数组，必须带 `(?<lang>...)` | 命中后取该捕获组转小写，用来**找回丢失的 `meta.language`**；已有值始终优先 |
+| `steps_from_name` | 正则数组，必须带 `(?<step>...)` | 取训练轮数 |
+| `version` | 对象 | 只给 `version.slot` 那个权重位里的文件贴版本 |
+| `base_models` | 数组 | 全局底模目录里哪些文件算候选（见下面的「底模有哪些」） |
+
+每一条既可以写正则字符串，也可以写 `{ "pattern": ..., "flags": ... }`；
+`flags` 带 `g` 或 `y` 立即报错（同一条正则要逐个试文件名，带状态的匹配会让结果
+取决于前面已经试过几个）。
+
+`version` 里的判定按顺序试三档，先命中先定：
+
+| 键 | 判据 |
+|---|---|
+| `header_map` | 版本头 → 版本名。键长必须等于 `header_bytes`，且每个字符都在 0–255（按字节读取，汉字键无法命中） |
+| `from_name` | `[{ pattern, flags?, value }]`，文件名里带版本 token 的写法 |
+| `from_size` | `[{ below_bytes?, value }]`，**阈值严格递增，最后一项不许写 `below_bytes`**（必须覆盖所有尺寸，否则更大的文件无法确定版本） |
+
+`header_bytes` 不是第四档，是 `header_map` 那条判据的配置：读文件前几个字节当版本头，不写 = 2。
+
+⚠️ `version` 标签不只是显示用途。生成页拿选中模型的 `version` 去查「这一版的底模齐不齐」
+（`GenerateTab` → `/api/models/status?version=`），底模的判定在训练侧另有一份实现：
+`lib/training/version.js` 的 `versionFromName`，扫描未贴出版本时 `finalize.js:302` 用它
+回填同一个 `version` 字段。GPT-SoVITS 的这两处都在本仓库
+（`engines/gpt-sovits/scan.json` 的 `from_name` 与 `lib/training/version.js`），
+改 token 名要两处一起改，否则界面显示的底模提示与训练实际加载的版本会不一致。
+
+**说明缺在哪一层**（这是标签唯一的静默空间）：
+
+| 情况 | 平台行为 |
+|---|---|
+| 引擎未安装（`engines/` 下没有它的目录） | 模型照常列出，`meta.assets.scan_convention_notes` 记一条 `engine_not_installed`，一次扫描里同一引擎的日志只打一行 |
+| 已安装但没有写 `scan.json` | 同上，记 `no_scan_file` = 平台不推断 |
+| 写了但无法读取 | 记 note 的步骤抛 `ENGINE_SCAN_INVALID`（消息指明引擎、键名与改法），扫盘**按引擎**接住它，记成同一条 note（`invalid_scan_file`）；同一角色里其他引擎照常贴上标签 |
+
+第三种两头都不许走：静默跳过，作者看到的是「这个角色的版本标签是空的」，而真实原因是
+那份声明没有生效；让整个角色的扫描一起失败，一个引擎无法读取的声明会连累同一角色里的其他引擎。
+note 除了进 meta 与服务端日志，还经 `model_notes` 返回给界面，按引擎挂在对应的模型下拉里
+（`modelNotesFor`）。note 是写进 `meta.json` 的那一份快照：补好或删掉 `scan.json` 之后，
+界面上那句话要等下一次重扫（单角色扫描或全量扫描）才更新。
+
+单角色扫描（`POST /api/assets/:id/scan`）把这条错误原样返回给用户（400 + `code` + `engine_id` + `key`），
+要修的是配置不是服务；这个角色照常写进 `voices.json`（登记回答的是「有没有这个角色」，
+和某台引擎的约定读不读得出来是两件事）。其他读盘失败仍只进日志，客户端收到通用提示。
+
+#### 底模有哪些：`base_models`
+
+底模是引擎自带的预训练权重，不在角色目录里，而在名片声明的全局位置
+（`models.checkpoints_env` 指定的环境变量优先于 `runtime.checkpoints`，绝对化一律经
+`lib/engines/checkpoints.js` 的 `resolveCheckpointsDir`）。推理页的底模下拉计算根目录用的是同一处。
+⚠️ 开训前的底模体检（`lib/server/assets.js` 的 `checkBaseModelsForVersion`）和训练步骤
+（`lib/training/steps/train.js`）仍走 `lib/paths.js` 的回落链，两处不是一个来源：
+名片把底模指向别处时，下拉列出的目录和体检查的目录会是两个。合并成同一个来源属于
+后续的训练通用化，不在本契约的范围里。
+
+每条声明的格式如下，平台认识的键只有下面这些：
+
+| 键 | 必填 | 含义 |
+|---|---|---|
+| `slot` | 是 | 属于名片 `weights` 里的哪个权重位。写了名片里没有的位**立即报错**，报错给出该位、名片现有的位、以及两种改法 |
+| `name` | 是 | 界面上显示的整串。平台不会把它与任何常量拼接 |
+| `candidates` | 是（非空） | 相对底模目录的路径，按优先顺序，取第一个存在的。不许写绝对路径，也不许用 `..` 越出底模目录 |
+| `version` | 否 | 该份权重属于哪个版本，给界面分组用 |
+| `steps` | 否 | 训练轮数；`null` 表示该份权重没有训练轮数这个概念 |
+| `default` | 否 | 界面上的初始选择。同一个位上最多一条，两条并列立即报错 |
+
+三条规矩：
+
+- **写了就是白名单。** 声明过的引擎，目录里另外存放的内容不算候选：底模下拉要的是
+  「该引擎认哪些官方权重」，而不是「目录里有几个文件」。
+- **不写 = 走通用规则。** 底模目录下按权重位分目录，逐位列出其中的内容；没有分层且只有一个位时，
+  整个目录算一份模型。这条规则不区分引擎，社区自行放置的权重同样是候选。
+  `scan.json` 整体缺席时底模仍按这条规则列出，只是 `version` / `steps` / `default` 三个标签无法读取（见上表）。
+- **`base_models: []` 是错的**，不是「没有声明」。不声明就删掉这一段，留着空数组
+  只会让人以为声明生效了。
+
+同一个位上两条同名条目也立即报错（两条都写到 `<位>/<名>`，界面只显示一条）。
+
+底模目录存在、候选一条都无法列出、而 `scan.json` 又无法读取的引擎，
+下拉会带一条 `assets.scan_convention_notes`，和 `GET /api/voices/<id>/validate` 的
+`checks.scan_convention_notes` 同一份回答；note 的形状只有一个定义处（`lib/assetScanner/engineScan.js`
+的 `assetNote`，`conventionNote` 与 `invalidScanNote` 从它造），声明无法读取的引擎额外带 `file` / `key`，
+报错原文始终在 `text` 里。单个引擎的声明无法读取只影响它自己的输出，其他引擎照常列出。
+
+这条诊断一路到界面（不再只停在接口 JSON 与日志里）：`GET /api/assets/voices-with-models` 的底模那一行
+即使一份候选都没列出也照样端出，note 挂在它自己的引擎下；界面按当前引擎取出那一条，显示在收起的下拉旁边
+（`web/src/lib/modelPickers.pure.js` 的 `modelNotesFor`）。某台引擎一个位的候选都没有、又没有 note 可说时，
+位下拉整体收起，音色下拉照在，空着的那一格不解释一件平台不知道的事。
+
+底模目录为空、或由 `models.checkpoints_env` 声明的环境变量指到一个没有文件的目录时都不记：
+下拉空着就空着，平台不为「目录挪过位置」或「底模尚未下载」补一句提示。
+
+注释键以 `_` 开头，供阅读的说明不是内容：只有 `version.header_map` 这一层例外，
+`_`（0x5F）本身就是一个合法的版本头字节，在那里剥前缀等于把一条真实规则改成静默失效。
+那份声明的注释写在上一层的 `version._comment`。
 
 ---
 

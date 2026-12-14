@@ -4,16 +4,9 @@
 import { useState, useEffect } from 'react'
 import { api } from './api'
 
-// 同一个模块里的 import 必须带 .js 后缀（Vite + node --test 两边都要能跑）。
-import { assetIdFromModelPath } from './modelPickers.pure.js'
-
 // 内置底模在清单里是一个「虚拟角色」的 id。它盘上没有目录，但在每台引擎的每个下拉里
 // 都该出现，底模是来源无关的：平台一律当候选，永远不问是谁训的。
 export const BASE_VOICE_ID = '__base__'
-
-// 从一个模型路径倒推它属于哪个角色（Rerun / 恢复选择时用来回填角色）。底模不在
-// assets/ 下 ⇒ 这里返回 ''。判「这是不是底模」不要用路径长相，用 ownerOfPath。
-export { assetIdFromModelPath }
 
 // 一次性取回「谁有哪些模型」的整份清单：
 //   [{ voiceId, displayName, builtin?, engines:[引擎id], models:{引擎:{位:[…]}} }]

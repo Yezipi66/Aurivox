@@ -70,7 +70,7 @@ export default function RequiredFields ({ manifest, onChange, autofill, bindSlot
   //   填了就会被拒的格子。
   const argvSlots = new Set()
   for (const word of (Array.isArray(call.argv) ? call.argv : [])) {
-    for (const m of String(word).matchAll(/\{(text|ref_audio|ref_text|output_path)\}/g)) {
+    for (const m of String(word).matchAll(/\{(text|phonemes|ref_audio|ref_text|output_path)\}/g)) {
       argvSlots.add(m[1])
     }
   }
@@ -178,6 +178,7 @@ export default function RequiredFields ({ manifest, onChange, autofill, bindSlot
   // 槽位清单来自 /wizard/spec 的 bindSlots（平台 hostProfile.js 的 BIND_SLOTS 原样），不手抄。
   const SLOT_LABELS = {
     text: { labelEn: 'Text to synthesize', labelZh: '合成文本' },
+    phonemes: { labelEn: 'Phonemes', labelZh: '音素串', optional: true },
     ref_audio: { labelEn: 'Reference audio', labelZh: '参考音频' },
     ref_text: { labelEn: 'Reference text', labelZh: '参考文本', optional: true },
     output_path: { labelEn: 'Output', labelZh: '输出' },
@@ -186,10 +187,11 @@ export default function RequiredFields ({ manifest, onChange, autofill, bindSlot
     ? bindSlots
     : Object.keys(SLOT_LABELS)
   // 参考文本的声明（ref_text）不在这一区：它与 seed 平分第一行，收在
-  //   「可选能力」区（OptionalCapabilities）里。
-  //   同一份 bind 数据只留一个编辑口。SLOT_LABELS 仍留着它的条目：
+  //   「可选能力」区（OptionalCapabilities）里。音素串（phonemes）同理是可选槽位，
+  //   它只在声明了落点的引擎上由生成页的输入框填，向导里不占必填区的一格。
+  //   同一份 bind 数据只留一个编辑口。SLOT_LABELS 仍留着两者的条目：
   //   fallback 清单要逐字等于平台的 BIND_SLOTS，少一项就成了手抄的第二份。
-  const slots = SLOT_KEYS.filter((key) => key !== 'ref_text').map((key) => ({
+  const slots = SLOT_KEYS.filter((key) => key !== 'ref_text' && key !== 'phonemes').map((key) => ({
     key,
     labelEn: (SLOT_LABELS[key] || {}).labelEn || key,
     labelZh: (SLOT_LABELS[key] || {}).labelZh || key,

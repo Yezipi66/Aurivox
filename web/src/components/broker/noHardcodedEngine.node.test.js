@@ -1,6 +1,7 @@
 // Broker 页不许写死一台引擎：读源码的守卫。
 // JSX 在这个仓库里跑不了单测（node --test 不经 vite，也没有 jsdom），所以只守源码里看得见的事：
-// 引擎身份与模型位名问后端要、参数摘要走 paramsSummaryOf、文件过滤不写死扩展名。
+// 引擎身份读配方自己记的 engine_id、模型位来自名片、参数摘要走 paramsSummaryOf、
+// 权重按位名存取、文件过滤不写死扩展名。
 // 守的是代码不是注释：这些名字写在注释里不算违规。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -19,25 +20,31 @@ const CODE = stripComments(SRC)
 test('⛔ REBIND_ENGINE 这个常量不许回来', () => {
   assert.ok(!/\bREBIND_ENGINE\b/.test(CODE),
     'REBIND_ENGINE 又回来了，这正是「这一页写死一台引擎」的证据。' +
-    '引擎身份应该由 /api/recipes-models/:role 的 engines 字段给出。')
+    '引擎身份来自配方自己记的 engine_id，名片从已装引擎列表里取。')
 })
 
-test('⭐ 引擎身份问后端要，不在代码里写死', () => {
-  // 后端 /api/recipes-models/:role 已经返回 engines 与 models[<engineId>][<slot>]，前端不用猜。
-  assert.ok(CODE.includes('r.data.engines') || CODE.includes('data && r.data.engines'),
-    '没有读后端返回的 engines 列表')
-  assert.ok(/api\/recipes-models\//.test(CODE), '没有走 /api/recipes-models/:role')
+test('⭐ 引擎身份读配方，模型位读名片，不在代码里写死', () => {
+  // 配方带着 engine_id，所以身份是读出来的，不是从钉住的权重路径反查出来的：
+  // 反查会把「这份文件属于谁」当成「这张配方要连哪台引擎」，两件事并不等价。
+  assert.ok(CODE.includes('recipe.engine_id'), '引擎身份没有从 recipe.engine_id 读')
+  assert.ok(CODE.includes('slotsOf'), '模型位没有走 slotsOf（名片的 weight_slots）')
+  assert.ok(!/api\/recipes-models/.test(CODE),
+    '还在按角色问后端要模型位。位是引擎的属性，不是角色的属性：' +
+    '按角色取位会让同一台引擎在不同角色下画出不同的栏数。')
   assert.ok(CODE.includes('enginesInMeta') === false,
     '前端不该复制一份 enginesInMeta，那是后端的事实')
 })
 
-test('⭐ 模型位的名字来自后端的 models[<engineId>][<slot>]，不写死 gpt/sovits', () => {
-  assert.ok(/Object\.keys\([^)]*slots/.test(CODE) || CODE.includes('slotNamesOf'),
-    '位名没有从后端返回的对象里取')
-  assert.ok(CODE.includes('slotNames'), '位名没有进 state')
-  // gpt/sovits 仍可作为局部变量名（配方那两个字段就叫这个），但不许再当位名去后端查。
-  assert.ok(!/slots\.(gpt|sovits)\b/.test(CODE), '还在用写死的 gpt/sovits 位名')
-  assert.ok(!/slots\[['"]gpt['"]\]/.test(CODE), '还在用写死的 gpt 位名')
+test('⭐ 位名只从名片来，不许写死 gpt/sovits，也不许再存一份位名 state', () => {
+  // 位名与位数都由名片决定，前端不猜、不抄、不另存一份：
+  // 另存一份就会与名片漂移，而漂移的表现是少画一栏，界面上没有任何一句话说明。
+  assert.ok(!CODE.includes('slotNames'), '位名又被存进了一份 state，它会与名片漂移')
+  assert.ok(!CODE.includes('slotNamesOf'), '还在从后端返回的对象里取位名')
+  assert.ok(!/Object\.keys\([^)]*slots/.test(CODE), '还在按对象的键枚举位名')
+  for (const re of [/slots\.(gpt|sovits)\b/, /slots\[['"](gpt|sovits)['"]\]/,
+                    /['"](gpt|sovits)['"]\s*:/, /\bname\s*===\s*['"](gpt|sovits)['"]/]) {
+    assert.ok(!re.test(CODE), `还在用写死的 gpt/sovits 位名：${re}`)
+  }
 })
 
 test('⭐ 参数摘要走 paramsSummaryOf，不许手抄键名', () => {
@@ -49,11 +56,12 @@ test('⭐ 参数摘要走 paramsSummaryOf，不许手抄键名', () => {
     '写在这里意味着换一台引擎时摘要显示的一串 undefined。')
 })
 
-test('⭐ 只有一位的引擎不许画第二个下拉', () => {
-  // 判据同对比页的方法下拉：后端没给的，界面不许替它编一个。
-  assert.ok(/slotNames\.length > 1/.test(CODE),
-    '第二个模型位没有按 slotNames.length > 1 渲染，一台只有一个位的引擎' +
-    '会被画出一个标题写着「模型」、候选永远为空的下拉。')
+test('⭐ 一位一栏：栏数由名片的位数决定，不是固定两栏', () => {
+  // 固定两栏的渲染会把第三个位静默丢掉：用户钉不住它，也看不出少了一栏。
+  // 名片只声明一位时就只有一栏，声明零位时一栏都没有（并说出原因）。
+  assert.ok(/slots\.map/.test(CODE), '模型位没有按 slots.map 逐位渲染')
+  assert.ok(!/slotNames\.length > 1/.test(CODE),
+    '还在按「有没有第二个位」决定画不画第二栏，这是固定两栏的形状')
 })
 
 test('文件选择器的扩展名不写死成 GPT-SoVITS 的形状', () => {
@@ -67,9 +75,40 @@ test('文件选择器的扩展名不写死成 GPT-SoVITS 的形状', () => {
   }
 })
 
-test('配方没有 engine_id 这件事被显式说明了，不是被忽略了', () => {
-  // 配方顶层还没有引擎身份这件事必须留在代码或注释里：下一个读的人会以为引擎身份是现成的。
-  assert.ok(/engine_id/.test(SRC) || /没有 engine_id/.test(SRC),
-    '配方没有 engine_id 这个事实没有被任何注释或代码记录下来，' +
-    '下一个读这段代码的人会以为引擎身份是现成的。')
+test('⭐ 列不出模型位时，界面说得出原因与恢复办法', () => {
+  // 引擎身份缺失、引擎不在已装列表、名片没声明位，是三件不同的事，
+  // 恢复办法也不同。一句都不说 ⇒ 用户看到的是一个空面板，与「没有模型」无从分辨。
+  assert.ok(/recipe\.engine_id/.test(CODE), '引擎身份没有进代码，只写在注释里不算')
+  assert.ok(/\{blocked && <div className="msg msg-warn">\{blocked\}<\/div>\}/.test(CODE),
+    '列不出模型位时没有把那句原因画出来')
+  assert.ok(/Generate page|生成页/.test(CODE),
+    '配方没记引擎时没有告诉用户去哪里补上（生成页载入后重新保存）')
+  // 光说一句不够：保存按钮还能按的话，按下去送的是一张空表，
+  // 整表替换会把配方原来钉住的每一位都清掉，而界面上刚说过「列不出模型位」。
+  assert.ok(/disabled=\{[^}]*blocked/.test(CODE),
+    '列不出模型位时保存按钮没有被禁用，按下去会用一张空表覆盖配方钉住的权重')
+  // 卡片是默认视图，面板要点开才看得见。存量配方多数没记 engine_id，
+  // 卡片上一行都不画就是把权重信息整个抹掉，且没有任何一句话说明。
+  assert.ok(/slots\.length === 0 &&/.test(CODE) && CODE.includes('Model slots cannot be listed'),
+    '卡片在一位都列不出来时没有留一行说明')
+})
+
+test('⛔ 存量那两个权重字段不许再出现在这一页的代码里', () => {
+  // 按位名存权重的配方再收到这两个字段就是 400：一张卡片上的保存动作会让整张配方存不进去。
+  // 读旧数据的那一条回落在 web/src/lib/recipes.js 里，这一页只按位名读写。
+  for (const f of ['gpt_ckpt', 'sovits_pth']) {
+    assert.ok(!CODE.includes(f), `${f} 又出现在 Broker 页的代码里，按位存的配方会因此被后端拒绝`)
+  }
+})
+
+test('⭐ 候选跨全部角色加底模，走 candidatesForSlot', () => {
+  // 自己按角色筛一遍候选，就把「权重与参考音频解耦」这件事又收回去了：
+  // 用户想给这一位挑另一个角色的权重时，下拉里根本没有那一份。
+  assert.ok(CODE.includes('candidatesForSlot'), '候选没有走 candidatesForSlot')
+})
+
+test('⭐ 保存的权重走 recipeWeightFields，键是位名', () => {
+  // 手拼 body 就会漏掉「整表替换」这条规矩：漏送 weights 键时后端沿用盘上那张表，
+  // 用户把某一位清空的动作等于没做。
+  assert.ok(CODE.includes('recipeWeightFields'), '保存的权重没有走 recipeWeightFields')
 })

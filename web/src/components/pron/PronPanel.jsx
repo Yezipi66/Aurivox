@@ -5,6 +5,7 @@ import { Select } from '../common/Select'
 import { api } from '../../lib/api'
 import { useT } from '../../lib/i18n'
 import { mutedTokenPositions, previewTokenStarts, previewTokenText } from '../../lib/pronTokenPositions'
+import { NOTATION_LABEL } from '../../lib/engines'
 import { NO_ENGINE_MSG, nestedOverrides, countOverrides, langName } from './PronProofing'
 
 // 读音校对网格的显示辅助
@@ -36,7 +37,12 @@ function tokIsPunct(tok) {
 // 换一台引擎去预览，读出来可能也对，但它回答的不是当前选中那台引擎的读音。
 // 给一个看起来对、与实际合成不一致、又不报错的读音，比没有这个功能更坏。
 // engineId 缺席时这个面板主动灰掉并说清原因，不发那个必定 400 的请求（发了用户只会看到一句英文报错，不知道该去哪儿改）。
-function PronPanel({ text, setText, lang, overrides, setOverrides, layout, mutedPositions, mutedLangLabel, mutedLangByPosition, engineId }) {
+// deliveryModes 是这台引擎名片 pron.modes 里声明的那一排投递方式：
+//   不传（后端比前端旧，还没有 pron 这一段）⇒ 按今天那条带外老路走，面板照旧；
+//   传了但是空排（后端明说这台没有读音落点）⇒ 不开这一格，并说清去哪儿补，
+//     而不是画一堆输入框、把填进去的读音发到一个根本读不到它的地方。
+// notationByLang 是名片 pron.notation：那一格该填哪种记法，唯一来源是引擎自己说的。
+function PronPanel({ text, setText, lang, overrides, setOverrides, layout, mutedPositions, mutedLangLabel, mutedLangByPosition, engineId, deliveryModes, notationByLang }) {
   const { t } = useT()
   const wide = layout === 'wide'
   const mutePositionSet = mutedPositions instanceof Set ? mutedPositions : new Set(mutedPositions || [])
@@ -60,7 +66,15 @@ function PronPanel({ text, setText, lang, overrides, setOverrides, layout, muted
   const isCharUnit = lang === 'zh' || lang === 'yue'
   const [showAllKo, setShowAllKo] = useState(false)
   const [expandedKo, setExpandedKo] = useState({})
-  const readingUnit = (segLang) => segLang === 'ja' ? 'kana' : segLang === 'en' ? 'ARPABET (space-separated)' : segLang === 'ko' ? 'Hangul reading' : 'reading'
+  // 那一格该填哪种记法：名片 pron.notation 声明了语言就一律听名片的。
+  // 下面按语言写死的回落表是这一格出现之前的形状，只在名片没声明时使用。
+  const readingUnit = (segLang) => {
+    const word = notationByLang && notationByLang[segLang]
+    if (word) return NOTATION_LABEL[word] || word
+    return segLang === 'ja' ? 'kana' : segLang === 'en' ? 'ARPABET (space-separated)' : segLang === 'ko' ? 'Hangul reading' : 'reading'
+  }
+  // 名片明说过这台没有读音落点（空排）时才关；不传是后端还没这一段，照旧开。
+  const noLanding = Array.isArray(deliveryModes) && deliveryModes.length === 0
 
   const loadLexicon = useCallback((lg) => {
     if (!lg) return
@@ -212,6 +226,20 @@ function PronPanel({ text, setText, lang, overrides, setOverrides, layout, muted
   // 老引擎返回的预览不带偏移。逐个 token 按编辑器原文单调对齐，
   // 这样静音始终按位置算，重复的汉字也不会算成全局字符集。
   const tokenStarts = previewTokenStarts(text, preview?.tokens || [])
+
+  // 没有落点就不开这一格，并把理由和补法说在界面上：
+  // 画一堆输入框、让用户填完读音、发到一个引擎读不到的地方，症状是「改了读音而声音没变」，
+  // 与没改一样查不出来。这一格里最贵的不是少一个控件，是多一个不报错的控件。
+  if (noLanding) {
+    return (
+      <div className="field-hint" style={{ margin: '8px 0', border: '1px solid var(--border)', borderRadius: 8, padding: 'var(--sp-10)' }}>
+        {t(
+          "This engine's manifest declares no pron section, so it has no reading landing point. Anything typed here would be sent somewhere the engine never reads. Declare pron.modes in engines/<id>/manifest.json to open this panel.",
+          '这台引擎的名片没声明 pron 段，也就是没有读音落点：在这里填的读音会发到一个引擎读不到的地方。要在 engines/<id>/manifest.json 里声明 pron.modes，这一格才会开。'
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className={`section pron-panel${wide ? ' pron-panel-wide' : ''}`} style={{ margin: '8px 0', border: '1px solid var(--border)', borderRadius: 8, padding: 'var(--sp-10)' }}>

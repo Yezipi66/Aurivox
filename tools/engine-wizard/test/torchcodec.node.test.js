@@ -110,10 +110,44 @@ test('probeTorchcodecChannels — 探测 argv 带完整 uv 前缀（python -m uv
     ],
     exec,
     uvPrefix: [py, '-m', 'uv'],
+    python: py,
   })
   assert.strictEqual(r.ok, true)
+  // 探测必须按目标解释器解析：同一份索引对不同 Python 版本的轮子可用性不同，
+  //   不带 -p 会拿到平台环境的结论，探测说能装、安装时必然失败。
   assert.deepStrictEqual(calls[0], [
-    py, '-m', 'uv', 'pip', 'install', '--dry-run', 'torchcodec',
+    py, '-m', 'uv', 'pip', 'install', '--dry-run', '-p', py, 'torchcodec',
     '--index-url', 'https://download.pytorch.org/whl/xpu',
   ])
+})
+
+test('probeTorchcodecChannels — 该渠道按目标解释器无轮子时，退到 PyPI 并如实报渠道', () => {
+  const calls = []
+  const exec = (argv) => {
+    calls.push(argv.slice())
+    if (argv.includes('--index-url')) {
+      return {
+        status: 2,
+        stdout: '',
+        stderr: '× No solution found when resolving dependencies: all versions of '
+          + 'torchcodec have no wheels with a matching platform tag (e.g., `win_amd64`)',
+      }
+    }
+    return { status: 0, stdout: 'Would install torchcodec==0.16.0' }
+  }
+  const py = 'C:/engine/.venv/Scripts/python.exe'
+  const r = probeTorchcodecChannels({
+    candidates: [
+      { channel: 'xpu', args: ['--index-url', 'https://download.pytorch.org/whl/xpu'] },
+      { channel: 'pypi' },
+    ],
+    exec,
+    uvPrefix: [py, '-m', 'uv'],
+    python: py,
+  })
+  assert.strictEqual(r.ok, true)
+  assert.strictEqual(r.channel, 'pypi', '渠道胜出结果要按探测顺序如实给出')
+  assert.strictEqual(r.version, '0.16.0')
+  assert.strictEqual(calls.length, 2, '两个候选各探一次')
+  assert.ok(calls[1].includes('-p') && calls[1].includes(py), '退到 PyPI 也要按目标解释器解析')
 })

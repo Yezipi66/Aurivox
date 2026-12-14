@@ -10,16 +10,16 @@ import { ConfirmDialog, SaveRecipeModal } from '../common/Dialogs'
 import { IconRerun, IconTrash } from '../common/Icons'
 import { useAssetsWithModels } from '../../lib/models'
 // 模型下拉的算法都在 modelPickers.pure.js：这个组件只管画。
-import { slotsOf, candidatesForSlot, flattenGroups, itemLabel,
+import { slotsOf, candidatesForSlot, flattenGroups,
          reconcileSelection, weightsToSend, launchWeightsToSend, weightsFromParams,
-         slotsNeedingRelaunch, voicesForEngine, modelNotesFor } from '../../lib/modelPickers.pure.js'
-import { TARGET_LANG_OPTIONS, defaultTargetLang, normalizeLangFamily } from '../../lib/langOptions'
+         slotsNeedingRelaunch, slotSummaryLabel, modelNotesFor } from '../../lib/modelPickers.pure.js'
+import { TARGET_LANG_OPTIONS, normalizeLangFamily, NO_SET_LANG } from '../../lib/langOptions'
 import { outputsError } from '../../lib/apiError'
 import { pickDefaultRef, sameRefPath } from '../../lib/refAudio'
 import { useT } from '../../lib/i18n'
-import { recipeToGenerateParams, weightsToRecipeFields } from '../../lib/recipes'
+import { recipeToGenerateParams, recipeWeightFields } from '../../lib/recipes'
 // fieldLabel / fieldHelp / recipePath 只在 ParamField 里用了，这里不 import。
-import { fieldsForTier, initialParamValues, coerceParamValue, paramsToSend, paramsByPhase, hasMappedKey, isFieldVisible } from '../../lib/engines'
+import { fieldsForTier, initialParamValues, coerceParamValue, paramsToSend, paramsByPhase, hasMappedKey, hasLanguageBar, isFieldVisible, languageChoices, withNoSetChoice, initialTextLang, mergeLangCandidates, languageBarNote, hasPronBar, pronModes, initialPronMode, PRON_MODE_LABEL, carriedOverSummary } from '../../lib/engines'
 import { useSelectSources } from '../../lib/useSelectSources'
 import { optionsForField } from '../../lib/selectSources.pure'
 import { CollapsibleSegments } from './GenerateBits'
@@ -27,6 +27,13 @@ import { VoiceSidebar } from './VoiceSidebar'
 import { GenerationResult, RecentGenerations } from './RecentGenerations'
 import { AdvancedParamsPanel } from './AdvancedParamsPanel'
 import { ModelPickRow } from './ModelPickRow'
+
+// 语言栏的宽度钉成一个数字，不跟着内容走：这一格现在收用户自己打的任意字符串，
+// 宽度写 auto 时一个长取值能把这一排挤到换行，那就改了布局。定宽之后长值在框内滚动，
+// 这一排的几何与只用预设取值时一模一样。
+const LANG_BAR_INPUT_STYLE = { height: 22, fontSize: 'var(--fs-11)', padding: '0 4px', width: 104 }
+// 输入框和候选表靠这个 id 对上。两处写同一个常量：拼错时框里一个候选也不出，不报错。
+const LANG_BAR_LIST_ID = 'generate-target-lang-options'
 
 function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVoice, onSwitchToCompare, onVoiceUpdate, selectedRefAudio, selectedRefText, selectedPromptLang, onSelectRef, onActivity }) {
   // 这里必须叫 uiLang，不能叫 lang：这个文件里 lang 是音色的语言（合成时发给引擎的
@@ -70,6 +77,10 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   // 读音校对：本次覆盖仅内存态。走 Proof & language 弹窗，无需单独的启用开关
   // （弹窗内无条件渲染校对面板，overrides 直接进 payload）。
   const [pronOverrides, setPronOverrides] = useState({})
+  // 投递方式按引擎记住，与「默认切分」同一类偏好：存 引擎id → 那台声明的方式。
+  // 不按全局存是因为换一台引擎，上一台的方式很可能根本不在它的声明里：
+  // 全局记一个 inline，落到只收带外的引擎上就成了一次选不出也发不出的选择。
+  const [pronModeByEngine, setPronModeByEngine] = usePersistentState('generate.pronMode.byEngine', {})
   // 逐字强制反向语言的汉字列表。持久化；请求组装时转成 {char->lang}。
   const [hanForced, setHanForced] = usePersistentState('generate.hanForced', [])
   // 被强制汉字的反向语言读音（假名或拼音），按字索引。请求组装时并进 pron_overrides。
@@ -135,6 +146,10 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   // 而不是 broker 逐段顺序合成。产出单个音频（没有分段文件）。默认关闭，
   // 保持现有的分段输出。
   const [engineBatch, setEngineBatch] = useState(false)
+  // 整段音素：只有名片声明了 call.bind.phonemes 的引擎才收这一格（engine.phoneme_input）。
+  //   它与逐字校对是两条路：逐字校对改的是文本里的某几个字，这里给的是整段读音串，
+  //   这一趟平台不发文本，引擎也不再走它自己的 G2P。
+  const [phonemes, setPhonemes] = useState('')
 
   useEffect(() => { api('/api/recipes').then(r => { if (r.ok) setRecipes(r.data?.recipes || []) }).catch(() => {}) }, [])
 
@@ -164,10 +179,9 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   }, [engine?.id])
 
   // 模型选择。
-  // 下拉有几个，是这台引擎的名片说的；每个下拉里装什么，是
-  // 「这台引擎的底模 ∪ 当前角色下这台引擎的模型」这个二维筛选说的。
-  // 候选只在当前角色里挑：挑别人的权重会把参考音频一起带走，用户看不见也管不着。
-  // 要用别人的模型，就切到那个角色去。
+  // 下拉有几个，是这台引擎的名片说的；每个下拉里装什么是
+  // 这台引擎在这个模型位上跨全部角色的模型，加上底模，底模那一组排在最前。
+  // 参考音频由音色下拉单独决定，与每个位的权重来自哪份资产无关。
   const assetsWithModels = useAssetsWithModels()
   // 这台引擎有几个模型位（名片说的）。名片没写 = 一个下拉都不长，不是两个。
   const weightSlots = useMemo(() => slotsOf(engine), [engine])
@@ -177,24 +191,18 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   const groupsBySlot = useMemo(() => {
     const out = {}
     for (const s of weightSlots) {
-      out[s.name] = candidatesForSlot(assetsWithModels, engine?.id, s.name, selectedVoice)
+      out[s.name] = candidatesForSlot(assetsWithModels, engine?.id, s.name)
     }
     return out
-  }, [weightSlots, assetsWithModels, engine, selectedVoice])
-  // 音色下拉里该出现谁：底模 ∪「在这台引擎下每个位都有自己模型」的角色。
-  // 只筛下拉，不筛 voices 本身，底下那个「使用其他音色的参考音频」要能挑到所有角色。
-  // 筛掉一个角色的意思是「这台引擎没有它的模型」，不是「这个角色不存在」。
-  const voiceOptions = useMemo(
-    () => voicesForEngine(voices, assetsWithModels, engine?.id, weightSlots),
-    [voices, assetsWithModels, engine, weightSlots])
+  }, [weightSlots, assetsWithModels, engine])
 
-  // 换引擎之后，上一台引擎选中的角色可能已经不在下拉里了。不收拾的话下拉会显示成空白，
+  // 选中的角色可能根本不在清单里（资产被删了，或清单还在加载）。不收拾的话下拉会显示成空白，
   // 而 selectedVoice 还是老值，看着没选，一按生成却按老角色发出去。回落到第一条。
   useEffect(() => {
-    if (!voiceOptions.length) return
-    if (voiceOptions.some(v => v.id === selectedVoice)) return
-    setSelectedVoice(voiceOptions[0].id)
-  }, [voiceOptions, selectedVoice, setSelectedVoice])
+    if (!voices.length) return
+    if (voices.some(v => v.id === selectedVoice)) return
+    setSelectedVoice(voices[0].id)
+  }, [voices, selectedVoice, setSelectedVoice])
 
   // 每个位当前选中的路径：{ 位名: 路径 }
   const [selWeights, setSelWeights] = useState({})
@@ -224,7 +232,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     return [...new Set(all)]
   }, [assetsWithModels])
 
-  // 参考音频跟着当前角色走：候选里根本不会出现别人的模型。
+  // 参考音频由音色下拉决定，与每个位的权重来自哪份资产无关。
   const refVoiceId = selectedVoice
 
   // `select + source` 那种格子的候选表（voices / weights / audio）。
@@ -246,7 +254,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   }), [weightSlots, groupsBySlot, selWeights])
   const modelSummary = selected ? [
     selected.display_name || selected.id,
-    ...selectedItems.map(it => it ? itemLabel(it) : null),
+    ...weightSlots.map((s, i) => slotSummaryLabel(groupsBySlot[s.name], selectedItems[i], selectedVoice) || null),
   ].filter(Boolean).join('  /  ') : ''
   // 后端对这个角色 × 这台引擎有没有话要说（放错了一层、目录名不是权重位名、
   // 有文件没被列进来等等）。前端不判断、不拼话，整句是后端生成的。
@@ -263,12 +271,36 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     [selectedItems])
   const [lang, setLang] = useState(selected?.language || 'ja')
   // 目标合成语言（text_lang），独立于 prompt_lang；默认 = 微调源语言，切换音色时重置。
-  const [textLang, setTextLang] = useState(() => defaultTargetLang(selected?.language || 'ja'))
+  // 初值要落在名片声明的取值范围里，见 lib/engines.js 的 initialTextLang。
+  const [textLang, setTextLang] = useState(() => initialTextLang(engine, selected?.language || 'ja'))
+  // 语言栏上用户自己打过的取值，按引擎分开记在浏览器本地。它只是候选表的一截：
+  // 平台不拿它校验，也不因为它改动发出去的值。
+  const [customTextLangs, setCustomTextLangs] = usePersistentState('generate.customTextLang.byEngine', {})
   const _baseLangFam = String(lang || '').replace(/^all_/, '')
   const _targetFam = normalizeLangFamily(textLang)
   const langMismatch = !!_targetFam && _targetFam !== _baseLangFam    // 目标语言与微调语言不符
   const panelLang = _targetFam || _baseLangFam                         // 读音校对面板跟随目标语言
-  const hanDir = hanOverrideDirection(textLang, lang)                  // 反向语言的方向（或 null）
+  const hanDir = hanOverrideDirection(textLang, lang, engine)     // 逐字覆盖的方向（或 null），候选来自名片
+  // 语言栏的候选与当前值的说明。候选 = 名片声明的取值范围（名片没声明时沿用平台那份表）在前、
+  // 用户在这台引擎上打过的附在后面；说明只在当前值不是名片声明的那几个时出现。
+  // 「不指定」由 withNoSetChoice 接在 Auto 后面：那一档不是引擎的取值，是平台的一档，
+  // 名片那份表里不会有它，等每张名片抄一遍就有抄漏的那台。
+  const langBase = withNoSetChoice(languageChoices(engine) || TARGET_LANG_OPTIONS)
+  const langCandidates = mergeLangCandidates(langBase, (engine && customTextLangs[engine.id]) || [])
+  // 说明只在语言栏真的开着时才算：那两句说的都是「这一格里的值」，格子不在就没资格说话。
+  const langBarNote = hasLanguageBar(engine) ? languageBarNote(engine, textLang) : null
+  // 一个值打完就算定下来：回车和失焦是「这就是我要的」那两个信号，打字途中的半途字符串不记。
+  // 清空不算一个取值：要「这一次不发语种那个键」有「不指定」那一档，选了它才算说出口；
+  // 留空退回初值，是因为空串在每一个出口上都是一个值，不是一个停止的信号。
+  function commitTypedLang (raw) {
+    const v = String(raw === null || raw === undefined ? '' : raw).trim()
+    if (!v) { setTextLang(initialTextLang(engine, lang)); return }
+    setTextLang(v)
+    if (!engine || langBase.some(o => o.value === v)) return
+    const prev = Array.isArray(customTextLangs[engine.id]) ? customTextLangs[engine.id] : []
+    if (prev.includes(v)) return
+    setCustomTextLangs({ ...customTextLangs, [engine.id]: [...prev, v] })
+  }
   // 这些覆盖是持久化的，存的是绝对字符下标，所以改了文本就错位（下标 0 可能已经是一个假名）。
   // 读的时候剪枝，同时把存的那份也治好，
   // 于是徽章、选择器和请求体不会对「有几条生效」各说各话。
@@ -278,6 +310,10 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   }, [hanForcedLive, hanForced, setHanForced])
   const langOverrides = buildLangOverrides(hanDir, hanForcedLive, text)    // {char->lang} 请求体，按当前文本剪过枝
   const pronPayload = buildPronPayload(pronOverrides, panelLang, hanDir, hanForcedLive, hanReadings)  // 基础读音 + 反向读音
+  // 投递方式：名片声明了哪几种，这一格就只能选哪几种；第一个是名片自己声明的默认值。
+  // 空排是后端明说过「这台没有读音落点」，界面据此不开这一格（见 lib/engines.js 的 hasPronBar）。
+  const deliveryModes = pronModes(engine)
+  const pronMode = initialPronMode(engine, pronModeByEngine[engine?.id])
   const [auxRefs, setAuxRefs] = useState([])   // 选中的辅助参考音频路径
   const [segments, setSegments] = useState([])   // 辅助参考选择器用的，从 API 读
   // 可选能力的音频输入：名单来自名片，没声明就是空数组，界面不长这一格。
@@ -312,6 +348,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   }, [refVoiceId])
 
   // 把每个位的选择跟候选对齐：还有效的留住，失效的换成默认或第一条。
+  // 默认从当前角色自己那一组里取：底模排在最前且带着 default 标记，不这样每个角色都会先选到底模。
   // 候选还没到齐（异步）时不动：否则清单从空变满的那一瞬间会把刚恢复的选择弹回第一条。
   // 失效的必须换掉，换了引擎之后留着上一台的路径，等于把别人的权重发出去。
   useEffect(() => {
@@ -319,11 +356,11 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     const ready = weightSlots.every(s => (groupsBySlot[s.name] || []).length > 0)
     if (!ready) return
     setSelWeights(prev => {
-      const next = reconcileSelection(weightSlots, groupsBySlot, prev)
+      const next = reconcileSelection(weightSlots, groupsBySlot, prev, selectedVoice)
       const same = weightSlots.every(s => next[s.name] === prev[s.name])
       return same ? prev : next
     })
-  }, [weightSlots, groupsBySlot])
+  }, [weightSlots, groupsBySlot, selectedVoice])
 
   // 记住当前 引擎 × 角色 的选择。只在每个选择都还在候选里时才写入，
   // 避免切换的一瞬间把上一套的路径落到新的名下。
@@ -347,11 +384,12 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     })
   }, [selectedVoice, engine && engine.id, weightSlots, selWeights, groupsBySlot])
 
-  // 语言跟着当前角色：模型必属当前角色，refVoiceId 恒等于 selectedVoice。
+  // 语言与参考音频跟着音色下拉走；权重可以来自别的角色，不会把语言一起带走。
+  // 换引擎也要重问一次：上一台选中的值不在这一台声明的取值范围里时，它是个选不中的空框。
   useEffect(() => {
     const v = voices.find(x => x.id === selectedVoice)
-    if (v?.language) { setLang(v.language); setTextLang(defaultTargetLang(v.language)) }
-  }, [selectedVoice, voices])
+    if (v?.language) { setLang(v.language); setTextLang(initialTextLang(engine, v.language)) }
+  }, [selectedVoice, voices, engine && engine.id])
 
   // 高级参数是全局的（来自 /api/advanced-params），不分音色，换音色时不用同步。
 
@@ -523,6 +561,8 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
       ...phasedEngineParams.call,
       seed,
       engine_batch: engineBatch,
+      // 空串不发：没声明音素入口的引擎不该收到一个空键。
+      phonemes: phonemes.trim() || undefined,
       media_type: mediaType,
       // 选中的模型：用哪个参数名发，是这台引擎的名片说的。
       // 名片没说的位一个字节都不发，那台引擎运行中换不了权重，
@@ -538,6 +578,9 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
       auto_base_lang: textLang === 'auto_zh_ja_yue' ? (selected?.language || lang || undefined) : undefined,
       aux_ref_audio_paths: auxRefs.length > 0 ? auxRefs : undefined,
       pron_overrides: pronPayload,
+      // 这一次读音按哪一种投递方式发。它是平台的词，不是引擎参数，所以不进 payload_keys：
+      // 收件人是平台自己（lib/engines/pronDelivery.js）。不传就是带外那条老路。
+      pron_mode: pronMode,
       lang_overrides: langOverrides,
       source: 'generate', voice_label: selected?.display_name || selectedVoice,
       // 平台开关，不是引擎参数：只在这一次请求里有效，服务端也不会把它存进 recipe
@@ -661,7 +704,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
     setError(null)
     // 传引擎 id：配方里每台引擎的参数各有一格，不说是哪台就只能退到
     // 配方自己记的那台（老配方连那个都没有）。
-    handleReload({ params: recipeToGenerateParams(recipe, text, engine?.id || '') })
+    handleReload({ params: recipeToGenerateParams(recipe, text, engine?.id || '', weightSlots) })
     setNotice(`Loaded recipe ${recipe.id}. Review the editor, then press Generate.`)
   }
 
@@ -737,7 +780,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
             <ModelPickRow
               selectedVoice={selectedVoice}
               onSelectVoice={setSelectedVoice}
-              voiceOptions={voiceOptions}
+              voiceOptions={voices}
               weightSlots={weightSlots}
               groupsBySlot={groupsBySlot}
               selWeights={selWeights}
@@ -754,24 +797,68 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                 className="control" rows={5} placeholder={t('Enter text to synthesize...', '输入要合成的文本…')}
                 value={text} onChange={e => { setText(e.target.value); }}
               />
+              {/* 整段音素那一格只给声明了落点的引擎画：对别的引擎画出来，填了也发不出去。
+                  有音素串时上面的文本可以留空，后端与宿主两处都已放行。 */}
+              {engine?.phoneme_input && (
+                <div className="field">
+                  <label className="field-label">{t('Phonemes', '音素串')}</label>
+                  <textarea
+                    className="control" rows={3}
+                    placeholder={t('Full phoneme string; the text above may be left empty', '整段音素串；上面的文本可以留空')}
+                    value={phonemes} onChange={e => setPhonemes(e.target.value)}
+                  />
+                  <div className="field-hint">
+                    {t('Sent as-is to the engine. No grapheme-to-phoneme conversion is applied; do not combine with per-word reading overrides.',
+                       '原样交给引擎，不做文字到音素的转换；不要与逐字读音覆盖同时使用。')}
+                  </div>
+                </div>
+              )}
               <div style={{ fontSize: 'var(--fs-11)', color: 'var(--muted)', marginTop: 'var(--sp-4)', display: 'flex', gap: 'var(--sp-12)', flexWrap: 'wrap' }}>
                 <span>Characters: <span style={{ color: 'var(--text)' }}>{text.length}</span></span>
                 {splitEnabled && (
                   <span>Estimated chunks: <span style={{ color: 'var(--text)' }}>{Math.max(1, Math.ceil(text.length / Math.max(1, maxChars)))}</span></span>
                 )}
-                <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-6)' }}>
-                  Target language:
-                  <Select
-                    className="control" style={{ height: 22, fontSize: 'var(--fs-11)', padding: '0 4px', width: 'auto', minWidth: 0 }}
-                    value={textLang} onChange={e => setTextLang(e.target.value)}
-                  >
-                    {TARGET_LANG_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </Select>
-                </span>
+                {/* 语言栏跟着名片的声明走：声明了语种落点才画这一格。
+                    没落点也画一个下拉，选完发出去就没了，声音照旧。那是这一格里
+                    最贵的一种错，所以门控放在这里而不是放在后端。
+                    一个控件同时给候选和打字：预设取值少的引擎上，用户要的那个写法往往
+                    不在表里，而值域只有引擎自己知道。这里不校验、不翻译，值原样发出去；
+                    打了名片没声明的取值，就在下面那一行说出来，不让它静默地进请求体。 */}
+                {hasLanguageBar(engine) && (
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-6)' }}>
+                    Target language:
+                    <input type="text" className="control" list={LANG_BAR_LIST_ID}
+                      style={LANG_BAR_INPUT_STYLE}
+                      value={textLang}
+                      onChange={e => setTextLang(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') commitTypedLang(e.target.value) }}
+                      onBlur={e => commitTypedLang(e.target.value)} />
+                    <datalist id={LANG_BAR_LIST_ID}>
+                      {langCandidates.map(o => <option key={o.value} value={o.value}>{o.value === NO_SET_LANG ? t('No Set', '不指定') : o.label}</option>)}
+                    </datalist>
+                  </span>
+                )}
               </div>
               {langMismatch && (
                 <div className="field-hint" style={{ color: 'var(--warning)', marginTop: 'var(--sp-4)' }}>
                   Target language differs from the fine-tuned language ({String(lang || '').toUpperCase()}). Inference quality may be affected.
+                </div>
+              )}
+              {/* 「不指定」和 Auto 挨着放，差别只有一句话：一个不发那个键，一个发一个值。
+                  不把这句写在格子下面，两档就会被读成两种相近的自动判定。 */}
+              {textLang === NO_SET_LANG && (
+                <div className="field-hint" style={{ color: 'var(--muted)', marginTop: 'var(--sp-4)' }}>
+                  {t('No Set: the target-language key is not sent to the engine at all this time. Auto is different: it sends that key with the value the engine itself uses for auto-detection.',
+                     '不指定：这一次不把语种那个键发给引擎。Auto 是另一件事：它把那个键发出去，值是这台引擎自己拿来判定语种的那一个。')}
+                </div>
+              )}
+              {langBarNote && (
+                <div className="field-hint" style={{ color: 'var(--muted)', marginTop: 'var(--sp-4)' }}>
+                  {langBarNote === 'custom'
+                    ? t(`"${textLang}" is not one of the values this engine declares. It goes to the engine exactly as typed.`,
+                        `「${textLang}」不在这台引擎声明的取值范围里：按打进去的样子发给引擎，认不认由引擎决定。`)
+                    : t('This engine declares no value range for the target language, so whatever is typed here goes to it as it is.',
+                        '这台引擎没声明语种的取值范围：这一格里的值按原样发给引擎。')}
                 </div>
               )}
               <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-10)', marginTop: 'var(--sp-8)', flexWrap: 'wrap' }}>
@@ -783,6 +870,24 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                 )}
                 {countOverrides(pronOverrides) > 0 && (
                   <span style={{ fontSize: 'var(--fs-11)', color: 'var(--accent)' }}>{countOverrides(pronOverrides)} reading override(s)</span>
+                )}
+                {/* 投递方式跟着名片的声明走，和语言栏同一个判据：声明了收哪一种才画这一格。
+                    没落点也画一个下拉，选完发出去就没了、声音照旧，那是这一格里最贵的一种错。
+                    只声明一种时也画出来：它说的是「这台引擎就收这一种」，用户不用猜。 */}
+                {hasPronBar(engine) && (
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-6)' }}>
+                    {t('Reading delivery', '读音投递')}:
+                    <Select
+                      className="control" style={{ height: 22, fontSize: 'var(--fs-11)', padding: '0 4px', width: 'auto', minWidth: 0 }}
+                      value={pronMode}
+                      onChange={e => setPronModeByEngine({ ...(pronModeByEngine || {}), [engine.id]: e.target.value })}
+                    >
+                      {deliveryModes.map(m => {
+                        const [zh, en] = PRON_MODE_LABEL[m] || [m, m]
+                        return <option key={m} value={m}>{t(en, zh)}</option>
+                      })}
+                    </Select>
+                  </span>
                 )}
               </div>
 
@@ -808,6 +913,8 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                   hanDirection={hanDir} hanForced={hanForcedLive} setHanForced={setHanForced}
                   hanReadings={hanReadings} setHanReadings={setHanReadings}
                   engineId={engine?.id}
+                  deliveryModes={deliveryModes}
+                  notationByLang={engine?.pron?.notation || null}
                 />
               )}
             </div>
@@ -921,6 +1028,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
               onClose={() => setShowSaveRecipe(false)}
               source="generate"
               role={selectedVoice}
+              weightSlots={weightSlots}
               defaults={{
                 reference_audio: currentRefAudio,
                 reference_text: currentRefText,
@@ -947,10 +1055,9 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                     : {},
                   auto_base_lang: textLang === 'auto_zh_ja_yue' ? (selected?.language || lang) : undefined,
                 },
-                // 配方顶层那两个权重字段。配方格式不动 ⇒ 这两个字段只装得下两个位、
-                // 而且名字是第一台引擎的形状。哪个位落进哪个字段的知识收在配方那个文件里一处，
-                // 这里不重复：配方升级时改那一处即可。
-                ...weightsToRecipeFields(weightsToSend(weightSlots, selWeights)),
+                // 每个位钉住的权重，按名片的位名存成一张表。位有几个、叫什么名字
+                // 都由名片说，这里不重复那份知识：存与读都在配方那个文件里一处。
+                ...recipeWeightFields(weightSlots, selWeights),
               }}
               onSaved={(rec) => setError(null)}
             />
@@ -960,8 +1067,8 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
           </div>
         </div>
 
-        {/* 合成结果。 */}
-        <GenerationResult result={result} />
+        {/* 合成结果。接过来的是哪几格要说得出：它填的值不是用户这次填的。 */}
+        <GenerationResult result={result} carriedNote={carriedOverSummary(result?.carried_over, engine, uiLang)} />
 
         {/* 分段。 */}
         {result && result.segments && result.segments.length > 1 && (
@@ -997,7 +1104,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
 
       {/* 右侧栏：音色信息。 */}
       <div className="workspace-right">
-        {selected && <VoiceSidebar voice={selected} refVoiceId={refVoiceId} voices={voices} validation={validation} onVoiceUpdate={onVoiceUpdate} selectedRefAudio={selectedRefAudio} selectedRefText={selectedRefText} selectedPromptLang={selectedPromptLang} onSelectRef={onSelectRef} refTextOverride={refTextOverride} onRefTextOverride={setRefTextOverride} />}
+        {selected && <VoiceSidebar voice={selected} voices={voices} validation={validation} onVoiceUpdate={onVoiceUpdate} selectedRefAudio={selectedRefAudio} selectedRefText={selectedRefText} selectedPromptLang={selectedPromptLang} onSelectRef={onSelectRef} refTextOverride={refTextOverride} onRefTextOverride={setRefTextOverride} />}
       </div>
     </div>
   )

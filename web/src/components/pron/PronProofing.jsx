@@ -3,6 +3,8 @@
 // (per-language nested buckets, forced position readings, counts) that the
 // generate page's proofing UI drives with.
 import { useT } from '../../lib/i18n'
+import { hanLangFamily } from '../../lib/hanLanguage'
+import { NO_SET_LANG } from '../../lib/langOptions'
 import { readingAt, readingKey } from '../../lib/hanLanguage'
 import {
   buildLangOverrides,
@@ -24,11 +26,17 @@ const NO_ENGINE_MSG = (t) => t(
   '读音预览取决于「合成」页选中的那台引擎（换一台引擎读音可能就不一样了）。请先在那里选一台引擎。',
 )
 
+// 语种显示名。这里收的是族名（zh / yue / ja / en / ko）：写法折成族交给 hanLangFamily 做。
+// 界面对人说话的那一句里出现一个引擎自造的写法（all_yue 这一类）是错的：
+// 那一串是发给引擎的，不是给使用者读的。
+const EN_NAMES = { zh: 'Chinese', yue: 'Cantonese', ja: 'Japanese', en: 'English', ko: 'Korean' }
+const ZH_NAMES = { zh: '中文', yue: '粤语', ja: '日语', en: '英语', ko: '韩语' }
+
 function langName(t, code) {
-  return t(
-    ({ zh: 'Chinese', yue: 'Cantonese', ja: 'Japanese', en: 'English', ko: 'Korean' })[code] || code,
-    ({ zh: '中文', yue: '粤语', ja: '日语', en: '英语', ko: '韩语' })[code] || code,
-  )
+  // 「不指定」先接住：它不是一个语言名，说的是这一次不发语种那个键。
+  if (code === NO_SET_LANG) return t('No Set', '不指定')
+  const family = hanLangFamily(code)
+  return t(EN_NAMES[family] || code, ZH_NAMES[family] || code)
 }
 
 function isNestedOverrides(o) {

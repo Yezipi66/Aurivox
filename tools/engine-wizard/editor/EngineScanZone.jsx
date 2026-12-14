@@ -2,6 +2,7 @@
 import React from 'react'
 import { useT } from '../../../web/src/lib/i18n'
 import ParamPool from './ParamPool'
+import ExcludedParams from './ExcludedParams'
 import { groupLabel } from './groupLabel'
 import Select from '../../../web/src/components/common/Select'
 
@@ -30,11 +31,15 @@ import Select from '../../../web/src/components/common/Select'
  * @param {Function} onListAll 切换是否列出全部参数
  * @param {boolean} busy 扫描中
  * @param {string|null} err 扫描错误
+ * @param {Array} excluded 扫描发现但未进入参数池的条目
+ * @param {Function} isExcludedUsed 判一个未采纳条目是否已加入参数表
+ * @param {Function} onAddExcluded 把需要人工确认的条目加入参数表
  * @param {React.ReactNode} children 额外内容（收起按钮等）
  */
 export default function EngineScanZone ({
   params, selected, used, onSelect, onDragStart,
-  groups, group, onGroupChange, scope, listAll, onListAll, busy, err, children,
+  groups, group, onGroupChange, scope, listAll, onListAll, busy, err,
+  excluded, isExcludedUsed, onAddExcluded, children,
 }) {
   const { t } = useT()
   const narrowed = scope && scope.basis !== 'all' && scope.outside > 0
@@ -92,6 +97,7 @@ export default function EngineScanZone ({
 
         <ParamPool params={params} selected={selected} used={used}
           onSelect={onSelect} onDragStart={onDragStart} />
+        <ExcludedParams items={excluded} isUsed={isExcludedUsed} onAdd={onAddExcluded} />
       </div>
     </div>
   )

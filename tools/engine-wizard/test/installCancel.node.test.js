@@ -209,8 +209,8 @@ test('步骤之间点了取消 ⇒ 不新起进程，如实报已取消', async 
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-// 半截环境：取消后留标记，重跑先删 .venv
-test('取消后 .venv 有「不完整」标记，重跑先删半截环境', async () => {
+// 半截环境：取消后留标记，重跑清空重建
+test('取消后 .venv 有「不完整」标记，重跑清空半截环境', async () => {
   const { root } = mkdtempEngine('c6')
   // 造一个半截 .venv（装到一半取消的真实形状：目录在、site-packages 一半）
   const venvDir = path.join(root, 'engines', 'c6', '.venv')
@@ -235,21 +235,26 @@ test('取消后 .venv 有「不完整」标记，重跑先删半截环境', asyn
   assert.ok(fs.existsSync(path.join(venvDir, 'Lib', 'site-packages', 'half.txt')),
     '取消不删 .venv —— 已下载的 wheel 是资产，删了要重下')
 
-  // 重跑：先删掉整个 .venv 再装。这里用假的 runStep 断言「跑之前目录已不在」
-  let sawVenvGone = false
+  // 重跑：建环境那一步必须带 --clear。清空由 uv 在子进程里做，Node 侧不删目录
+  //   （平台自身的批量删除保护按文件数判，上万个文件的 venv 必然被拦）。
+  const ran = []
   const r2 = await envMod.runEnv({
     id: 'c6', root, execute: true, manifest: {},
-    runStep: async () => {
-      sawVenvGone = !fs.existsSync(venvDir)
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push(argv.slice())
       return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
     },
     probeImport: () => ({ ok: true, mod: 'x', code: 'OK', detail: '' }),
   })
   assert.strictEqual(r2.ok, true, r2.error)
-  assert.ok(sawVenvGone,
-    '⛔ 重跑时没有先删掉半截 .venv —— 半个环境会被 uv 当成好环境')
+  const create = ran.find((a) => a.includes('venv'))
+  assert.ok(create, `重跑必须重做建环境那一步：${JSON.stringify(ran.map((a) => a.join(' ')))}`)
+  assert.ok(create.includes('--clear'),
+    '⛔ 重跑建环境时没带 --clear —— 半个环境会被 uv 当成好环境，后续步骤全部跳过')
+  assert.ok(fs.existsSync(path.join(venvDir, 'Lib', 'site-packages', 'half.txt')),
+    '清空交给 uv（--clear），Node 侧不该自己删目录')
   assert.ok(!envMod.hasPartialVenvMark(root, 'c6'),
-    '装完后要抹掉「环境不完整」的标记，否则下次白删一次 .venv')
+    '装完后要抹掉「环境不完整」的标记，否则下次白重建一次 .venv')
 
   fs.rmSync(root, { recursive: true, force: true })
 })

@@ -24,7 +24,9 @@ const { deviceOptions } = require('../../../lib/engines/deviceValue')
 const { fromV011 } = require('../../../lib/engines/contract')
 const { checks: verifyChecks, runChecks, runAudioCheck, persistAcceptance } = require('./verify')
 const { reflectAndBuildAsync } = require('./paramsFromReflect')
-const { engineDirForRead } = require('./wizardRoot')
+const { engineDirForRead, engineRoot } = require('./wizardRoot')
+const { validateId } = require('./save')
+const { listEnvironmentPackages } = require('./envPackages')
 const https = require('node:https')
 
 /**
@@ -1033,6 +1035,21 @@ function handleCloneCancel (req, res) {
   return true
 }
 
+// GET /wizard/env/packages：列出这台引擎环境里已安装的包与依赖关系。
+function handleEnvPackages (req, res) {
+  if (req.method !== 'GET') return false
+  if (!req.url || !req.url.startsWith('/wizard/env/packages')) return false
+  const url = new URL(req.url, 'http://localhost')
+  const id = url.searchParams.get('id')
+  const badId = validateId(id)
+  if (badId) { json(res, 400, { ok: false, code: 'BAD_ID', error: badId }); return true }
+  const root = url.searchParams.get('root') || projectRoot()
+  listEnvironmentPackages(engineRoot(id, { from: root }), id)
+    .then((r) => json(res, r.ok ? 200 : 400, r))
+    .catch((e) => json(res, 500, { ok: false, code: 'LIST_FAILED', error: e.message }))
+  return true
+}
+
 // 正在进行的装依赖（id → AbortController），供取消端点使用。与 cloneAbortControllers
 //   同一形状：装依赖可能跑几十分钟，取消按钮必须能杀掉那个进程，而不只是断掉前端的流。
 const envAbortControllers = new Map()
@@ -1042,6 +1059,7 @@ function handleEnv (req, res) {
   if (req.method !== 'POST') return false
   if (!req.url || !req.url.startsWith('/wizard/env')) return false
   if (req.url.startsWith('/wizard/env/cancel')) return false
+  if (req.url.startsWith('/wizard/env/packages')) return false
   readBody(req, (err, body) => {
     if (err) { json(res, 400, { ok: false, code: 'BAD_JSON', error: err.message }); return }
     const input = {
@@ -3786,6 +3804,10 @@ function handleDiscover (req, res) {
       source,
       params,
       groups,
+      // 反射剔掉、没有进入参数池的条目。它们不是「不存在」：language/emotion 这类
+      //   默认值为 None 的参数会落在这里，不带出去就只剩参数池少几项，界面上无从发现。
+      excluded: (takePython && pythonDraft && pythonDraft.ok && Array.isArray(pythonDraft.excluded))
+        ? pythonDraft.excluded : [],
       // 位置参数：{name, nargs, type, required, help, subcommand, source_file}
       //   nargs 说明它收几个词；求不出时为 null，不猜。
       positionals,
@@ -3952,19 +3974,18 @@ function handleResetProgress (req, res) {
       const { resetProgress } = require('./installState')
       resetProgress(root, id, section)
       // 「从头重装本步」要连上一轮装出来的环境一起清：只清记录时，下一次安装会
-      //   沿用已装了一半的 .venv，装坏的那个包不会被重装。删目录是不可逆动作，
-      //   因此默认不删，调用方显式要求时才做。
+      //   沿用已装了一半的 .venv，装坏的那个包不会被重装。
+      //   清空不在这里做：平台自身的批量删除保护按文件数判（阈值 50），一个 venv
+      //   上万文件必然被拦，删不掉就变成「点了没反应」。改为写重建标记，下一次
+      //   安装由 `uv venv --clear` 清空，删除发生在 uv 子进程里。
       if (body.removeVenv === true && (section === 'env' || section === 'all')) {
-        const { removeEngineVenv } = require('./envDetect')
-        const v = removeEngineVenv(root, id)
-        if (!v.ok) {
-          json(res, 500, {
-            ok: false, code: v.code, id, section, venvPath: v.dir, error: v.error,
-            noteZh: '完成记录已清除，但环境目录没有删掉；按提示处理后重试。',
-          })
-          return
-        }
-        json(res, 200, { ok: true, id, section, venvRemoved: v.removed === true, venvPath: v.dir })
+        const { markPartialVenv, engineVenvDirAbs } = require('./envDetect')
+        markPartialVenv(root, id, 'rebuild-requested')
+        json(res, 200, {
+          ok: true, id, section, venvRemoved: false, pendingClear: true,
+          venvPath: engineVenvDirAbs(root, id),
+          noteZh: '完成记录已清除；下一次安装会清空该环境并按目标版本重建。',
+        })
         return
       }
       if (body.removeWeights === true && (section === 'models' || section === 'all')) {
@@ -3998,6 +4019,7 @@ module.exports = {
   handleVerifyChecks, handleVerifyAudioStream, handleVerifyMeasure, handleVerifyMeasureProgress, handleVerifyMeasureCancel, handleVerifyRef, handleVerifyRefs, handleVerifyRefFile, handleRefUpload, handleVerify, handleVerifyAudio, handleProfile, handleParams, handleCliArgs,
   handleDiscover,
   handleInstallState, handleResetProgress, handleCloneCancel, handleCloneRemove, handleEnvCancel,
+  handleEnvPackages,
   // 这两个导出给测试：第 3 步「上游自己的下载方式」全靠它们，
   //   让守卫测试能直接验证「拆成三段 + 不猜」。
   extractDownloadCommands, extractRepoLinks, parseDownloadCmd, snapshotSourceOf,

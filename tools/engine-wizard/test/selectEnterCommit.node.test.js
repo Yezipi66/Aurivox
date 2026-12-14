@@ -218,3 +218,65 @@ test('不可编辑的下拉（普通按钮形态）不做过滤：那种形态�
   assert.deepStrictEqual(menuTexts(), OPTIONS,
     '⛔ 不可编辑的下拉也被过滤掉了：它的当前值被当成了搜索字符串')
 })
+
+// ---- 打开即全量，当前值不当搜索串 ----
+
+test('打开下拉时显示全部候选，输入框里已有的值不当成搜索串', async () => {
+  // 回归点：editable 的当前值是「要改的对象」不是「搜索串」。旧写法拿 curNorm
+  //   直接过滤，名片里已有入口（如 melo/infer.py）打开下拉就把正确候选
+  //   melo/api.TTS.tts_to_file 过滤没了，人看不到也选不到。
+  await show(OPTIONS[1]) // 打开前输入框已有值 kittenml/cli.py
+  await openMenu()
+  const shown = menuTexts()
+  assert.strictEqual(shown.length, OPTIONS.length,
+    '⛔ 当前值被当成搜索串，展开后只剩它自己，其它候选全不见了')
+  assert.deepStrictEqual([...shown].sort(), [...OPTIONS].sort(),
+    '⛔ 三个候选都该在，一个都不能少')
+})
+
+test('当前值命中的候选排在最前（最匹配置顶），其余候选保留', async () => {
+  // 打开即全量，但要让人一眼看到当前选中的那一项：置顶而不是埋在中间。
+  const order = ['ci/report.py', 'kittenml/cli.py', 'kittenml/kittentts2_tiny/model.py']
+  let value = order[2] // 当前值是第 3 项
+  const draw = () => root.render(React.createElement(Select, {
+    key: 'reorder-' + value, editable: true, value, onChange: () => {},
+  }, order.map((o) => React.createElement('option', { key: o, value: o }, o))))
+  draw()
+  await settle()
+  const btn = container.querySelector('.ui-select-pick')
+  btn.click()
+  await settle()
+  assert.deepStrictEqual(menuTexts(), [order[2], order[0], order[1]],
+    '⛔ 当前命中的候选没置顶，最匹配项应当排第一')
+})
+
+test('打开后打的字才过滤：已有的当前值不叠加到过滤串上', async () => {
+  await show(OPTIONS[1]) // 当前值 kittenml/cli.py
+  await openMenu()
+  await type('report') // 打字不该被当前值拼成 "kittenml/cli.pyreport"
+  assert.deepStrictEqual(menuTexts(), [OPTIONS[0]],
+    '⛔ 过滤串混进了打开前的当前值，打 report 应当只命中 ci/report.py')
+})
+
+test('收起再展开：过滤串重置，重新显示全量并置顶当前项', async () => {
+  let value = OPTIONS[0]
+  const draw = () => root.render(React.createElement(Select, {
+    key: 'reopen-stable', editable: true, value,
+    onChange: (e) => { value = e.target.value; draw() },
+  }, OPTIONS.map((o) => React.createElement('option', { key: o, value: o }, o))))
+  draw()
+  await settle()
+  container.querySelector('.ui-select-pick').click()
+  await settle()
+  await type('tiny') // 过滤到一条
+  assert.strictEqual(menuTexts().length, 1)
+  await key('Escape') // 收起
+  await settle()
+  assert.strictEqual(menu(), null, 'Escape 应当收起菜单')
+  container.querySelector('.ui-select-pick').click() // 再展开
+  await settle()
+  const again = menuTexts()
+  assert.ok(again, '再展开菜单该在')
+  assert.strictEqual(again.length, OPTIONS.length,
+    '⛔ 再展开还停在上一轮的过滤结果，应当回到全量')
+})

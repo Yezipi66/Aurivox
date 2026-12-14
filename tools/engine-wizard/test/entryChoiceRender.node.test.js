@@ -289,23 +289,24 @@ test('子命令这一格把位置、候选来源与留空的含义写在界面�
     ['{engine_python}', '-m', 'cli.main', 'synth', '--text', 'x'])
 })
 
-test('python 形态列出静态扫描到的类，选中后写模块 / 类 / 方法', async () => {  const holder = await show({ id: 'demo', call: {} }, [], {
+test('python 形态在推理入口下拉列出类方法，选中后写模块 / 类 / 方法', async () => {
+  const holder = await show({ id: 'demo', call: { kind: 'python' } }, [], {
     pythonEntries: [
       { module: 'pkg.tts', className: 'TTS', method: 'synthesize', srcRoot: null, score: 3.5 },
       { module: 'pkg.tts', className: 'TTS', method: 'infer', srcRoot: null, score: 3 },
     ],
   })
-  const py = container.querySelector('.ui-select[aria-label="Python entry"]')
-  assert.ok(py, 'python 入口下拉没画出来')
-  py.click()
-  await settle()
+  await openEntryMenu()
   const values = menuOptions().map((o) => o.textContent)
-  assert.deepStrictEqual(values, ['not specified', 'pkg.tts.TTS.synthesize', 'pkg.tts.TTS.infer'])
-  await pickOption(1)
+  assert.deepStrictEqual(values, ['pkg.tts.TTS.synthesize (suggested)', 'pkg.tts.TTS.infer'],
+    '候选与扫描建议就在推理入口同一个菜单里，不再藏到第二个下拉')
+  await pickOption(0)
   assert.strictEqual(holder.get().call.kind, 'python')
   assert.strictEqual(holder.get().call.module, 'pkg.tts')
   assert.strictEqual(holder.get().call.class, 'TTS')
   assert.strictEqual(holder.get().call.method, 'synthesize')
+  assert.strictEqual(container.querySelector('.ui-select[aria-label="Python entry"]'), null,
+    '重复的 Python 入口下拉要移除')
 })
 
 test('⭐⭐ 有扫描建议时写清它可能不适用，且清单里还有别的档', async () => {

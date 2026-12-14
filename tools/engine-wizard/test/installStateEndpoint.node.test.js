@@ -228,7 +228,10 @@ test('reset-progress 拒绝非法 id（路径穿越 / 保留字）', async () =>
 //   装坏的那个包不会被重装。因此端点支持 removeVenv，把环境一起删掉。
 //   删目录是不可逆动作，所以默认不删，必须由调用方显式要求。
 
-test('reset-progress 带 removeVenv ⇒ 记录清空且 .venv 被删，源码保留', async () => {
+test('reset-progress 带 removeVenv ⇒ 清记录并留重建标记，源码保留', async () => {
+  // 删除不在这里做：平台的批量删除按文件数拦，一个 venv 上万文件必然被拦，
+  //   点了没反应比「下一次安装再清」更糟。这里写重建标记，由 uv venv --clear 在
+  //   下一次安装时清空。这条用例钉的是这一行为，不是旧版「立刻删 .venv」的写法。
   const root = mkdtempRoot()
   try {
     const d = path.join(root, 'engines', 'e1')
@@ -244,8 +247,10 @@ test('reset-progress 带 removeVenv ⇒ 记录清空且 .venv 被删，源码保
         { id: 'e1', root, section: 'env', removeVenv: true })
       assert.strictEqual(r.status, 200)
       assert.strictEqual(r.json.ok, true)
-      assert.strictEqual(r.json.venvRemoved, true, '⛔ 要求删环境却没删')
-      assert.strictEqual(fs.existsSync(path.join(d, '.venv')), false, '⛔ .venv 还在')
+      assert.strictEqual(r.json.venvRemoved, false)
+      assert.strictEqual(r.json.pendingClear, true, '应告知下一次安装会清空环境')
+      assert.strictEqual(require('../core/envDetect.js').hasPartialVenvMark(root, 'e1'), true,
+        '⛔ 没留下重建标记，下一次安装不会清空旧环境')
       assert.strictEqual(IS.readProgress(root, 'e1', 'env').size, 0, '⛔ 记录没清')
       assert.ok(fs.existsSync(path.join(d, 'README.md')), '⛔ 把引擎源码一起删了')
     })

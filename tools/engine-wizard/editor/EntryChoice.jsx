@@ -20,6 +20,11 @@ function pyEntryKey (o) {
   return `${o.module}|${o.className}|${o.method}`
 }
 
+function pyEntryLabel (o) {
+  if (!o || !o.module || !o.className || !o.method) return ''
+  return `${o.module}.${o.className}.${o.method}`
+}
+
 // 分档只用于排序与标记，不删项：识别结论错了的时候，人要能在清单里另挑一个。
 // 后端已经给出 tier；旧的候选对象没有这个字段时按现有证据推一档，便于测试与旧数据。
 const TIER_LABELS = {
@@ -80,11 +85,20 @@ export default function EntryChoice ({
   const sub = readSubcommand(manifest)
 
   const [typing, setTyping] = React.useState(null)
-  const shown = typing !== null ? typing : (hit ? (hit.file || hit.module) : value)
+  const shown = typing !== null ? typing
+    : (kind === 'python' && pyHit ? pyEntryLabel(pyHit) : (hit ? (hit.file || hit.module) : value))
 
-  // 清单按证据分档排序：推荐在最前，辅助脚本在最后。
-  //   python 形态不列命令行文件：这一格填的是模块名，把 CLI 文件铺进下拉
-  //   会让人选到一个没法 import 的入口。
+  // python 形态的候选项是「模块.类.方法」三元组：选中一个就把三格一起写进去。
+  //   原先这里留空、另设一个 Python 入口下拉，结果自动填进名片的入口不在菜单里，
+  //   使用者想换一条时反而看不到候选。P0：候选必须出现在同一个菜单里。
+  const pyMenu = kind === 'python' ? pyOpts
+    .filter((o) => pyEntryKey(o))
+    .map((o) => ({
+      key: pyEntryKey(o),
+      label: pyEntryLabel(o) + (o === pyRecommended ? t(' (suggested)', '（扫描建议）') : ''),
+      picked: o,
+    })) : []
+  // 命令行形态按证据分档：推荐在最前，辅助脚本在最后。
   const ordered = kind === 'python' ? [] : TIER_KEYS
     .map((tier) => ({ tier, items: pickable.filter((c) => tierOf(c) === tier) }))
     .filter((g) => g.items.length)
@@ -155,12 +169,20 @@ export default function EntryChoice ({
           onChange={(e) => {
             const next = e.target.value
             setTyping(next)
-            onChange((cur) => writeEntry(cur, next, opts, engineId))
+            const py = kind === 'python' ? pyMenu.find((o) => o.key === next) : null
+            if (py) {
+              onChange((cur) => writePythonEntry(cur, py.picked, engineId))
+            } else {
+              onChange((cur) => writeEntry(cur, next, opts, engineId))
+            }
           }}
           inputProps={{
             'aria-label': t('Inference entry', '推理入口'),
             onBlur: () => setTyping(null),
           }}>
+          {pyMenu.map((o) => (
+            <option key={o.key} value={o.key}>{o.label}</option>
+          ))}
           {ordered.map((c) => (
             <option key={c.file || c.module} value={c.file || c.module}>{optionLabel(c)}</option>
           ))}
@@ -168,27 +190,6 @@ export default function EntryChoice ({
         {actionSlot}
       </div>
       {value && <div className="field-hint">{wrote}</div>}
-      {kind === 'python' && pyOpts.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-          <label className="field-label" style={{ margin: 0 }}
-            title={t('Classes found by a static scan of the source. Selecting one writes module, class and method into the manifest; a rescan then reflects its parameters.',
-              '静态扫描源码找到的类。选中后把模块、类、方法一起写进名片，重新扫描即可反射出它的参数。')}>
-            {t('Python entry', 'Python 入口')}
-          </label>
-          <Select className="control" style={{ maxWidth: 420 }}
-            aria-label={t('Python entry', 'Python 入口')}
-            value={pyOpts.some((o) => pyEntryKey(o) === pyKey) ? pyKey : ''}
-            onChange={(e) => onChange((cur) => writePythonEntry(
-              cur, pyOpts.find((o) => pyEntryKey(o) === e.target.value), engineId))}>
-            <option value="">{t('not specified', '未指定')}</option>
-            {pyOpts.map((o) => (
-              <option key={pyEntryKey(o)} value={pyEntryKey(o)}>
-                {`${o.module}.${o.className}.${o.method}`}
-              </option>
-            ))}
-          </Select>
-        </div>
-      )}
       {kind === 'cli' && groups.length > 1 && (
         <>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
@@ -230,8 +231,8 @@ export default function EntryChoice ({
               ? `${recommended.module}.${recommended.className}.${recommended.method}`
               : (recommended.file || recommended.module)) + '。' +
             (kind === 'python'
-              ? t('Select it from the Python entry list below; a selection writes module, class and method into the manifest.',
-                '在下方 Python 入口清单中选择；选中后把模块、类、方法一起写进名片。') +
+              ? t('Select it from the inference entry list; a selection writes module, class and method into the manifest.',
+                '在推理入口清单中选择；选中后把模块、类、方法一起写进名片。') +
                 t(' The suggestion may not apply; pick another entry there, or type a module name above, if the engine fails to start.',
                   '推荐不一定适用；若引擎无法启动，可在清单里另选，或直接改上面的模块名。')
               : t('The arrow on the right of the field (or the ↓ key) lists every Python source file; a selection is written as a -m module or a script path.',

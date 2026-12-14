@@ -17,9 +17,6 @@ function voiceOptionLabel(v) {
   return `${name}${idPart}${langPart}`
 }
 
-// Cross-asset model source picker (issue #3). A compact secondary dropdown under a
-// GPT / SoVITS selector that lets the checkpoint be sourced from ANY asset that has
-// that model kind, enabling mixes like "A's GPT + B's SoVITS". '' = this voice.
 // Reproducibility: a small inline badge that displays the RESOLVED seed (the
 // concrete value the engine actually used, never -1) with one-click copy.
 // Renders nothing for a missing/random seed.

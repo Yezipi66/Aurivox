@@ -107,7 +107,7 @@ export default function App () {
   const switchEngine = (nextId) => {
     if (!nextId || nextId === wz.id) return
     setWz((cur) => ({ ...cur, id: nextId }))
-    setManifest((cur) => manifestForEngineSwitch(cur, nextId, nextId))
+    setManifest((cur) => manifestForEngineSwitch(cur, nextId, nextId, spec?.contractVersion))
     setText(null)
     setErr(null)
     // 操作记录按新引擎重读：完成状态（流程条绿勾）与引擎目录清单
@@ -117,8 +117,8 @@ export default function App () {
   // 前三步定下的那台引擎，第 4 步默认就带上：名片还没有 id 时用 wz.id 补身份。
   //   名片已有 id（第 4 步选过或读过盘上的）不动。
   React.useEffect(() => {
-    setManifest((cur) => manifestForTarget(cur, wz.id))
-  }, [wz.id])
+    setManifest((cur) => manifestForTarget(cur, wz.id, spec?.contractVersion))
+  }, [wz.id, spec?.contractVersion])
 
   // 换 URL / 换引擎 ⇒ 会话段键变了 ⇒ 整段丢掉，防止串号。
   const lastStamp = React.useRef(null)
@@ -406,7 +406,7 @@ export default function App () {
             </div>
             <div style={shown('env')}>
               {mounted('env') && (<StepDeps state={{ ...wz, manifest: manifest || {} }}
-                prep={prep}
+                prep={prep} active={page === 'env'}
                 onFixId={(id) => setWz((w) => (w.id === id ? w : { ...w, id }))}
                 onReload={() => reloadFacts()}
                 // 完成状态只认真实产物（done.env，GET /wizard/install-state 判出来的），

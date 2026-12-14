@@ -140,55 +140,28 @@ function judgeSlot (slot, ev, params, ambiguous, entryFile) {
  * @returns {object} 新的 call 段（原对象不动）
  */
 export function withPythonEntryFromScan (call, pythonEntries, suggested) {
-  const c = { ...(call || {}) }
-  if (c.kind !== 'python') return call
-  // 三格齐了才算有入口。只写了模块名（或只写了模块名与类名）的名片缺的不是「再造一个
-  //   入口」，而是同一入口的另外两段：按已有的模块名在候选里找，把缺的补上。
-  if (c.module && c.class && c.method) return call
+  // 静态扫描只是候选：它能按签名打分，不能证明哪条真能出声。这里只做分析用的
+  //   入口选择（见 pythonEntryForAnalysis），绝不把 module / class / method 写进名片。
+  //   写入只能来自使用者在推理入口下拉里的明确选择（writePythonEntry）。
+  return call
+}
+
+// 扫描分析用哪条入口：先把使用者的选择当真，没选才退回扫描器反射时用的那条。
+//   这只是「参数表来自哪条方法」的答案，不写进名片，也不冒充已确认的入口。
+export function pythonEntryForAnalysis (call, pythonEntries, suggested) {
   const list = Array.isArray(pythonEntries) ? pythonEntries.filter(Boolean) : []
-  if (!list.length) return call
-  // 扫描器已经把「反射时实际用的那条入口」算出来了（它挑一条去反射拿参数表）。
-  //   写进名片时优先用同一条：两处各判一次，迟早出现「参数表来自 A、名片写的是 B」。
-  const key = (e) => `${e.module}.${e.className}.${e.method}`
-  const suggestedKey = suggested && suggested.module && suggested.class && suggested.method
-    ? `${suggested.module}.${suggested.class}.${suggested.method}`
-    : ''
-  const preset = suggestedKey ? list.find((e) => key(e) === suggestedKey) : null
-  const pool = c.module ? list.filter((e) => e.module === c.module) : list
-  if (!pool.length && !preset) return call
-  const wantsRef = !!(c.bind && c.bind.ref_audio)
-  const hasRef = (e) => Array.isArray(e.params && e.params.ref) && e.params.ref.length > 0
-  // 名片还绑了参考文本时，优先收参考文本的那个方法：参考文本不是参数分类里的独立一类，
-  //   只能从完整参数名里认。同一台引擎上 zero_shot 收 prompt_text、cross_lingual 不收，
-  //   其它条件（收文本 + 收参考音频）完全一样，只按分数挑会挑到错的那个。
-  const wantsRefText = !!(c.bind && c.bind.ref_text)
-  const hasRefText = (e) => Array.isArray(e.names) &&
-    e.names.some((n) => /^(?:prompt|ref|reference)[-_]?text$/i.test(String(n)))
-  const pick = preset || (wantsRefText && pool.find((e) => hasRef(e) && hasRefText(e))) ||
-    (wantsRef && pool.find(hasRef)) ||
-    pool[0]
-  if (!pick || !pick.module || !pick.className || !pick.method) return call
-  c.module = pick.module
-  c.class = pick.className
-  c.method = pick.method
-  // 打包字典的入口：方法签名只有一个 dict，参数由宿主整体塞进这个键。
-  //   换入口时同步改写或摘掉，否则上一条入口的打包名会留在名片里，
-  //   宿主把它套到一个不收该参数的签名上，报的是 TypeError。
-  if (pick.packed_kwargs) c.pack_kwargs_as = pick.packed_kwargs
-  else delete c.pack_kwargs_as
-  // 生成器方法不收输出路径：返回方式只能是 generator，bind 里的输出槽位要摘掉。
-  //   不摘的话宿主会把 output_path 当关键字参数传给一个不接受它的方法，
-  //   报的是 TypeError，看不出是返回方式选错了。
-  const outParams = Array.isArray(pick.params && pick.params.out) ? pick.params.out : []
-  if (pick.generator === true && !outParams.length) {
-    c.returns = 'generator'
-    if (c.bind && typeof c.bind === 'object') {
-      const nb = { ...c.bind }
-      delete nb.output_path
-      c.bind = nb
-    }
+  if (!list.length) return null
+  const c = call || {}
+  const complete = (e) => !!(e && e.module && e.className && e.method)
+  const key = (e) => complete(e) ? `${e.module}.${e.className}.${e.method}` : ''
+  const chosen = c.module && c.class && c.method
+    ? `${c.module}.${c.class}.${c.method}` : ''
+  if (chosen) {
+    const hit = list.find((e) => key(e) === chosen)
+    if (hit) return hit
   }
-  return c
+  const sk = key(suggested)
+  return sk ? (list.find((e) => key(e) === sk) || null) : null
 }
 
 // 「像模型路径」的构造参数名。只用来给一个默认值，界面照常可改。
@@ -268,15 +241,12 @@ export function computePythonFill (params, currentCall, pythonEntries, suggested
   const notes = []
   const confidence = { bind: {}, returns: null, weights: null, entry: null }
 
-  // 入口：三格齐了就保留，缺哪格补哪格。
-  let next = withPythonEntryFromScan({ ...(currentCall || {}), kind: 'python' },
-    pythonEntries, suggested)
+  // 入口只作分析：候选不写进名片，选用哪条要人在推理入口下拉里点名。
+  let next = { ...(currentCall || {}), kind: 'python' }
 
-  // 返回方式按方法本身定：方法体里有 yield 且不收输出路径 ⇒ generator。
-  //   cli 那边按「有没有输出参数」推，这里不能沿用：生成器方法恰恰不收输出路径。
-  const candidates = Array.isArray(pythonEntries) ? pythonEntries : []
-  const match = candidates.find((e) => e && e.module === next.module &&
-    e.className === next.class && e.method === next.method)
+  // 返回方式与绑定按「分析用入口」推：人已经选了就认人的，没选才用扫描器反射的
+  //   那一条。它与名片里写的入口分开，避免把一条打分最高的候选当成确定结论。
+  const match = pythonEntryForAnalysis(next, pythonEntries, suggested)
   const outParams = Array.isArray(match && match.params && match.params.out) ? match.params.out : []
   if (match && match.generator === true && !outParams.length) {
     next = { ...next, returns: 'generator' }

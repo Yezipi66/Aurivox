@@ -18,8 +18,8 @@ import { fieldsForTier, isFieldVisible, initialParamValues, coerceParamValue, pa
 import { ParamField } from '../common/ParamField'
 import { migrateRow } from '../../lib/compareRowMigrate'
 import { useT } from '../../lib/i18n'
-import { recipePath } from '../../lib/recipes'
-import { modelsFromMeta } from '../../lib/modelPickers.pure.js'
+import { recipePath, recipeWeightFields, recipeWeightsOf } from '../../lib/recipes'
+import { modelsFromMeta, slotsOf } from '../../lib/modelPickers.pure.js'
 import { CMP_LANG_OPTIONS, BASE_VOICE_ID } from './compareConstants'
 import { CompareRow } from './CompareRow'
 import { CompareBatchCard } from './CompareBatchCard'
@@ -50,8 +50,8 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
   const [defaultHanForced, setDefaultHanForced] = usePersistentState('compare.defaultHanForced', [])
   const [defaultHanReadings, setDefaultHanReadings] = usePersistentState('compare.defaultHanReadings', {})
   const [showDefaultTextPrep, setShowDefaultTextPrep] = useState(false)
-  const [availableModels, setAvailableModels] = useState([])  // [{ voiceId, voiceName, gptCheckpoint, sovitsModel, label }]
-  const [rowModels, setRowModels] = usePersistentState('compare.rowModels', {})  // { rowId: { voiceId, gptCheckpoint, sovitsModel } }
+  const [availableModels, setAvailableModels] = useState([])  // [{ voiceId, voiceName, weights, slotMeta, label }]
+  const [rowModels, setRowModels] = usePersistentState('compare.rowModels', {})  // { rowId: { voiceId, weights } }，weights 的键是名片的位名
   const [defaultParams, setDefaultParams] = useState(null)  // 从 /api/advanced-params 读
   // 引擎批量推理的总开关。每行自己的三态（继承 / 开 / 关）都对着它解析，
   // 「继承」就是跟着这个总开关走。
@@ -70,6 +70,31 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
   useEffect(() => () => onActivity?.(null), [])
 
   const selected = voices.find(v => v.id === selectedVoice)
+  // 配方桥这一侧的模型位：存与读都按名片的位名，位有几个由引擎说。
+  const cmpSlots = slotsOf(engine)
+  // 存量行数据（持久化在 compare.rowModels 里的）只有 gptCheckpoint / sovitsModel 两格，
+  //   读时按位序投影到 weights 的前两位。这是读旧数据，不是双写：写回只有 weights 一张表。
+  const rowModelOf = (rowId) => {
+    const rm = rowModels[rowId] || {}
+    const out = { ...rm }
+    if (!rm.weights) {
+      const legacy = {}
+      if (cmpSlots[0] && rm.gptCheckpoint) legacy[cmpSlots[0].name] = rm.gptCheckpoint
+      if (cmpSlots[1] && rm.sovitsModel) legacy[cmpSlots[1].name] = rm.sovitsModel
+      out.weights = legacy
+    }
+    // 位权重归属的角色（跨资产混搭时才有值）：旧行数据把它放在 gptVoiceId / sovitsVoiceId
+    //   两格里，读时投影到前两位的位名上。写回只有 slotVoice 一张表。
+    if (!rm.slotVoice) {
+      const sv = {}
+      if (cmpSlots[0] && rm.gptVoiceId) sv[cmpSlots[0].name] = rm.gptVoiceId
+      if (cmpSlots[1] && rm.sovitsVoiceId) sv[cmpSlots[1].name] = rm.sovitsVoiceId
+      out.slotVoice = sv
+    }
+    return out
+  }
+  // 某一位当前权重归属哪个角色（空 = 就是主角色的）。
+  const voiceOfSlot = (rm, name) => (name && (rm.slotVoice || {})[name]) || ''
   // 行 id 计数器要越过任何已持久化的行，载入的行才不会撞号。
   const nextId = useRef(rows.reduce((m, r) => Math.max(m, r.id || 0), 0) + 1)
 
@@ -77,49 +102,62 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
   const [saveRecipeDefaults, setSaveRecipeDefaults] = useState(null)
   const [recipes, setRecipes] = useState([])
   const openSaveRecipe = (row) => {
-    const rm = rowModels[row.id] || {}
+    const rm = rowModelOf(row.id)
     const dp = defaultParams || {}
     // 这一行自己的模型语种（与共享的 selectedVoice 无关）。
     // 混搭时参考音频与语种跟随 SoVITS（音色）那一侧。
-    const rmVoiceId = rm.sovitsVoiceId || rm.voiceId || selectedVoice
+    const rmVoiceId = voiceOfSlot(rm, cmpSlots[1] && cmpSlots[1].name) || rm.voiceId || selectedVoice
     const rmVoiceLang = availableModels.find(m => m.voiceId === rmVoiceId)?.language
       || voices.find(v => (v.id || v.voiceId) === rmVoiceId)?.language || 'ja'
     // 按生成页的配方结构钉住读音校对：
     // 平铺的基础覆盖 + lang_overrides + han_readings（服务端负责合并）。
     const rEff = row.textLang || defaultTextLang || rmVoiceLang || 'ja'
-    const rDir = hanOverrideDirection(rEff, rmVoiceLang)
+    const rDir = hanOverrideDirection(rEff, rmVoiceLang, engine)
     // 这一行自己的文本，没有就用共享的默认文本：
     // 那正是这份配方回放时面对的正文，也是存下来的 @N 下标要对齐的正文。
     const rText = (row.text && row.text.trim()) ? row.text : defaultText
     const rLangOverrides = buildLangOverrides(rDir, row.hanForced || [], rText)
+    // 引擎自己那一袋参数。配方与请求体用同一份，形状一致才复现得出同一次试听。
+    const engineParams = {
+      // 参数只存当前引擎名片上、且这一行用户明确动过的那些
+      //   （跟请求体走的是同一个 paramsToSend，配方和实际发出去的东西
+      //   形状一致）。硬编码键名的话，换一台引擎存下来的就是一堆
+      //   上游不认的键，存的时候不报错，回放的时候也不报错。
+      ...paramsToSend(engine, row.params, row.touched),
+      // 对比页不逐行暴露的那些字段（advanced 层）回落到共享默认值，
+      // 这样配方仍能复现出同一次试听。
+      //
+      // 凡是在当前引擎名片上的参数（不论 common 还是 advanced 层），
+      //   都按「这行没动过 ⇒ 取共享默认 / 动过 ⇒ 取这一行的」补齐，
+      //   这样配方仍然是「完整合同」（回放得出一模一样的结果），
+      //   而键名一个都不写死。
+      ...(() => {
+        const known = (engine?.param_schema || [])
+        const shared = defaultParams || {}
+        const out = {}
+        for (const f of known) {
+          if (!f || !f.name) continue
+          if (Object.prototype.hasOwnProperty.call(row.params || {}, f.name)) continue  // 上面已写
+          if (Object.prototype.hasOwnProperty.call(shared, f.name)) out[f.name] = shared[f.name]
+        }
+        return out
+      })(),
+    }
+    // 这一行选的两份权重按位名落座。位不存在时不写这个键：计算属性名是 undefined
+    //   会落成一个字面量 "undefined" 键，存进去之后哪一位都读不回来。
+    const sel = {}
+    for (const slot of cmpSlots) sel[slot.name] = (rm.weights || {})[slot.name] || ''
     setSaveRecipeDefaults({
       reference_audio: row.refAudio || '',
       reference_text: row.promptText || '',
       language: row.textLang || defaultTextLang || rmVoiceLang || 'ja',
+      // 这张配方是给哪台引擎存的，以及那台引擎自己的一袋参数。少了引擎身份，
+      //   后端只能把参数收进 _unassigned 占位格，而配方经 /v1/audio/speech
+      //   分发时直接报「这张配方没说用哪台引擎」。
+      engine_id: engine?.id || '',
+      engine_params: engine?.id ? { [engine.id]: engineParams } : {},
       params: {
-        // 参数只存当前引擎名片上、且这一行用户明确动过的那些
-        //   （跟请求体走的是同一个 paramsToSend，配方和实际发出去的东西
-        //   形状一致）。硬编码键名的话，换一台引擎存下来的就是一堆
-        //   上游不认的键，存的时候不报错，回放的时候也不报错。
-        ...paramsToSend(engine, row.params, row.touched),
-        // 对比页不逐行暴露的那些字段（advanced 层）回落到共享默认值，
-        // 这样配方仍能复现出同一次试听。
-        //
-        // 凡是在当前引擎名片上的参数（不论 common 还是 advanced 层），
-        //   都按「这行没动过 ⇒ 取共享默认 / 动过 ⇒ 取这一行的」补齐，
-        //   这样配方仍然是「完整合同」（回放得出一模一样的结果），
-        //   而键名一个都不写死。
-        ...(() => {
-          const known = (engine?.param_schema || [])
-          const shared = defaultParams || {}
-          const out = {}
-          for (const f of known) {
-            if (!f || !f.name) continue
-            if (Object.prototype.hasOwnProperty.call(row.params || {}, f.name)) continue  // 上面已写
-            if (Object.prototype.hasOwnProperty.call(shared, f.name)) out[f.name] = shared[f.name]
-          }
-          return out
-        })(),
+        ...engineParams,
         // seed 是平台自己的开关，不在任何引擎的 param_schema 上，但配方
         //   必须把它钉住，否则回放不是同一个结果。
         seed: row.seed,
@@ -131,8 +169,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
           ? Object.fromEntries(Object.entries(row.hanReadings).filter(([key]) => (row.hanForced || []).some(x => x && typeof x === 'object' && key === `@${x.index}:${x.char}`)))
           : {},
       },
-      gpt_ckpt: rm.gptCheckpoint || '',
-      sovits_pth: rm.sovitsModel || '',
+      ...recipeWeightFields(cmpSlots, sel),
     })
   }
 
@@ -149,7 +186,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
   const _cmpTargetFam = normalizeLangFamily(defaultTextLang)
   // 共享对比文本的读音校对与逐字汉语言种载荷。
   const defaultPanelLang = _cmpTargetFam || _cmpBaseFam || 'ja'
-  const defaultHanDir = hanOverrideDirection(defaultTextLang, voiceLang)
+  const defaultHanDir = hanOverrideDirection(defaultTextLang, voiceLang, engine)
   const defaultLangOverrides = buildLangOverrides(defaultHanDir, defaultHanForced, defaultText)
   const defaultPronPayload = buildPronPayload(defaultPronOverrides, defaultPanelLang, defaultHanDir, defaultHanForced, defaultHanReadings)
 
@@ -190,36 +227,40 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
     //
     //   真正的「每行不同引擎并排」仍未实现（那要重画整行的混搭开关）。这里只是不再按引擎身份分叉。
     const buildModels = (vid, meta, out) => {
-      // 位名也来自名片，不写死 'gpt'/'sovits'
-      // （weight_slots 是 [{name,label,param,applies_at}]，这里只要 name）。
+      // 位名来自名片，位数不限（weight_slots 是 [{name,label,param,applies_at}]，这里只要 name）。
+      //   一条组合 = 每一位各取一个候选，笛卡尔积按名片声明的全部位展开：
+      //   三位引擎就出三位的组合，不把第三位静默丢掉。
       const slots = (engine?.weight_slots || []).map(s => s && s.name).filter(Boolean)
-      const gptSlot = slots.length > 0 ? slots[0] : null
-      const sovitsSlot = slots.length > 1 ? slots[1] : null
-      // 不足两个位 ⇒ 造不出「两份权重两两组合」这种行，一组都不造。
-      //   静默造 0 组 = 行画出来是空的、用户不知道为什么。
-      if (!gptSlot || !sovitsSlot) return
-      const gptList = modelsFromMeta(meta, engine?.id, gptSlot)
-      const sovitsList = modelsFromMeta(meta, engine?.id, sovitsSlot)
-      if (gptList.length === 0 || sovitsList.length === 0) return
-      gptList.forEach(gpt => {
-        sovitsList.forEach(sovits => {
-          out.push({
-            voiceId: vid,
-            voiceName: meta.display_name || vid,
-            language: meta.language || '',
-            gptCheckpoint: gpt.path,
-            sovitsModel: sovits.path,
-            gptName: gpt.name || gpt.path,
-            sovitsName: sovits.name || sovits.path,
-            gptSteps: gpt.steps || '',
-            sovitsSteps: sovits.steps || '',
-            sovitsVersion: sovits.version || '',
-            // 标出推荐的默认组合（Base 模型 → s1 + v2Pro），让音色下拉预先选中它。
-            // 微调出来的音色不带这个标记，所以它是假值。
-            default: !!(gpt.default && sovits.default),
-            builtin: !!meta.builtin,
-            label: `${meta.display_name || vid} / ${gpt.name}${gpt.steps ? ` (${gpt.steps})` : ''} / ${sovits.name}${sovits.version ? ` [${sovits.version}]` : ''}${sovits.steps ? ` (${sovits.steps})` : ''}`,
-          })
+      // 一个位都没有 ⇒ 造不出组合，一组都不造。静默造 0 组 = 行画出来是空的、用户不知道为什么。
+      if (!slots.length) return
+      const lists = slots.map(name => modelsFromMeta(meta, engine?.id, name))
+      // 任一位在这份资产里一个候选都没有 ⇒ 造不出完整组合，跳过这份资产（同原来的行为）。
+      if (lists.some(l => l.length === 0)) return
+      let combos = [[]]
+      lists.forEach(list => { combos = combos.flatMap(c => list.map(item => [...c, item])) })
+      combos.forEach(items => {
+        const weights = {}
+        const slotMeta = {}
+        const labelParts = []
+        items.forEach((it, i) => {
+          const name = slots[i]
+          weights[name] = it.path
+          slotMeta[name] = { name: it.name || it.path, steps: it.steps || '', version: it.version || '' }
+          labelParts.push(`${it.name}${it.steps ? ` (${it.steps})` : ''}${it.version ? ` [${it.version}]` : ''}`)
+        })
+        out.push({
+          voiceId: vid,
+          voiceName: meta.display_name || vid,
+          language: meta.language || '',
+          // 这一条组合的权重按位名存：唯一真相就是这张表，读它的人不需要知道
+          //   哪个位叫「GPT」、哪个位叫「SoVITS」。
+          weights,
+          slotMeta,
+          // 标出推荐的默认组合（每一位都标了 default），让音色下拉预先选中它。
+          //   微调出来的音色不带这个标记，所以它是假值。
+          default: items.every(it => it.default),
+          builtin: !!meta.builtin,
+          label: `${meta.display_name || vid} / ${labelParts.join(' / ')}`,
         })
       })
     }
@@ -244,8 +285,8 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
     const defaultModel = availableModels.find(m => m.voiceId === selectedVoice && m.default)
       || availableModels.find(m => m.voiceId === selectedVoice) || availableModels[0]
     const modelForRow = defaultModel
-      ? { voiceId: defaultModel.voiceId, gptCheckpoint: defaultModel.gptCheckpoint, sovitsModel: defaultModel.sovitsModel, gptVoiceId: '', sovitsVoiceId: '' }
-      : { voiceId: '', gptCheckpoint: '', sovitsModel: '', gptVoiceId: '', sovitsVoiceId: '' }
+      ? { voiceId: defaultModel.voiceId, weights: { ...defaultModel.weights }, slotVoice: {} }
+      : { voiceId: '', weights: {}, slotVoice: {} }
     setRowModels(prev => ({ ...prev, [rowId]: modelForRow }))
     // 选中音色的第一条匹配切片作为默认参考（除非这一行明确要空行）。
     const firstSeg = segmentsCache[selectedVoice]?.find(s => s.exists !== false && (s.audio || s.audio_path || s.audio_filename))
@@ -326,7 +367,9 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
                  touched: Array.from(new Set([...(r.touched || []), ...Object.keys(picked)])) }
       })(),
       seed:p.seed??r.seed,pronOverrides:p.pron_overrides||{},hanForced:parseLangOverrides(p.lang_overrides),hanReadings:p.han_readings||{},result:null,error:null}:r))
-    setRowModels(prev=>({...prev,[row.id]:{voiceId:rec.role||selectedVoice,gptCheckpoint:recipePath(rec.gpt_ckpt),sovitsModel:recipePath(rec.sovits_pth)}}))
+    // 权重按位名读回来，再落到这一行内部那两格（行自己的形状不动）。
+    const rw = recipeWeightsOf(rec, cmpSlots)
+    setRowModels(prev=>({...prev,[row.id]:{voiceId:rec.role||selectedVoice,weights:rw,slotVoice:{}}}))
   }
 
   const generateRow = async (row, batch) => {
@@ -334,13 +377,13 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
     // 状态栏的实时活动提示。批量运行由 generateAll 自己推进进度文案
     // （"Comparing · k/N"），单行重新生成显示普通的 "Generating"，结束后清掉。
     if (!batch) onActivity?.({ label: 'Generating' })
-    const rowModel = rowModels[row.id] || {}
+    const rowModel = rowModelOf(row.id)
     // 与生成页共享的 selectedVoice 解耦：这一行的音色、参考音频与所有语种默认值
     // 都由这一行自己的模型决定。用共享音色会让中文模型被自动按中文路由：
     // 送了 prompt_lang=zh 的日文参考音频，转写会错，声音也乱。
     // 混搭时参考音频与语种跟随 SoVITS（音色）那一侧；
     // GPT 可以来自另一个资产而不带走参考音频。
-    const rowVoiceId = rowModel.sovitsVoiceId || rowModel.voiceId || selectedVoice
+    const rowVoiceId = voiceOfSlot(rowModel, cmpSlots[1] && cmpSlots[1].name) || rowModel.voiceId || selectedVoice
     const rowVoiceLang = availableModels.find(m => m.voiceId === rowVoiceId)?.language
       || voices.find(v => (v.id || v.voiceId) === rowVoiceId)?.language || 'ja'
     try {
@@ -381,8 +424,12 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
         body.batch_total = batch.total
         body.batch_label = batch.label
       }
-      if (rowModel.gptCheckpoint) body.gpt_model = rowModel.gptCheckpoint
-      if (rowModel.sovitsModel) body.sovits_model = rowModel.sovitsModel
+      // 权重按位发：键名取自名片该位的 param，不写死任何引擎的参数名。
+      //   没有调用期 param 的位（只在启动期生效的位）发不出去，跳过即可。
+      for (const slot of cmpSlots) {
+        const path = (rowModel.weights || {})[slot.name]
+        if (slot.param && path) body[slot.param] = path
+      }
       // 每一行自己的目标语种（回落到共享默认，再回落到音色语种）；
       // prompt_lang / 参考转写来自跨音色或自定义的参考选择。
       body.text_lang = row.textLang || defaultTextLang || rowVoiceLang || 'ja'
@@ -396,7 +443,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
       // 行内的永远优先。
       const usingDefaultText = !(row.text && row.text.trim())
       const rEff = body.text_lang
-      const rDir = hanOverrideDirection(rEff, rowVoiceLang)
+      const rDir = hanOverrideDirection(rEff, rowVoiceLang, engine)
       const rPanel = normalizeLangFamily(rEff) || String(rowVoiceLang || '').replace(/^all_/, '') || 'ja'
       // body.text 就是这次请求要合成的那个字符串，所以存下来的 @N 下标
       // 只按它来剪。
@@ -549,7 +596,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
           recipes={recipes}
           onLoadRecipe={loadRecipeIntoRow}
           availableModels={availableModels}
-          rowModel={rowModels[row.id] || { voiceId: '', gptCheckpoint: '', sovitsModel: '' }}
+          rowModel={rowModelOf(row.id)}
           onModelChange={(model) => setRowModels(prev => ({ ...prev, [row.id]: model }))}
           defaultParams={defaultParams}
           selectedVoice={selectedVoice}
@@ -617,6 +664,7 @@ function ReferenceCompareTab({ engine, voices, selectedVoice, onActivity }) {
         onClose={() => setSaveRecipeDefaults(null)}
         source="compare"
         role={selectedVoice}
+        weightSlots={cmpSlots}
         defaults={saveRecipeDefaults || {}}
         onSaved={() => setSaveRecipeDefaults(null)}
       />

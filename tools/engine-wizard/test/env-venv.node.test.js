@@ -1034,3 +1034,57 @@ test('⭐⭐ 声明了列表外的版本时，下拉里必须有它，否则 sel
   })
   assert.deepStrictEqual(p.python_version_options, sorted, '选项要按版本号排序')
 })
+
+test('环境已存在时，计划里分别给出「已装版本」与「重建会用哪一档」', () => {
+  const { root, engineDir: dir } = mkdtempEngineWithManifest('pyinst', 'requirements.txt')
+  fs.mkdirSync(path.join(dir, '.venv'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.venv', 'pyvenv.cfg'),
+    'home = C:/Python310\nimplementation = CPython\nversion_info = 3.10\n')
+  const p = envMod.buildEnvPlan({ id: 'pyinst', root, manifest: {}, execute: false,
+    pythonVersion: '3.11' })
+  assert.strictEqual(p.ok, true, p.error)
+  assert.strictEqual(p.python_version_installed, '3.10',
+    '已装版本要从现有 venv 读出来，不能只报「若重建会用哪一档」')
+  assert.strictEqual(p.python_version, '3.11')
+})
+
+test('目标 Python 版本与已装版本不同：清掉旧环境与完成记录，按新版本重建', async () => {
+  const { root, engineDir: dir } = mkdtempEngineWithManifest('pyver', 'requirements.txt')
+  fs.mkdirSync(path.join(dir, '.venv'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.venv', 'pyvenv.cfg'),
+    'home = C:/Python310\nversion_info = 3.10\n')
+  fs.writeFileSync(path.join(dir, '.venv', 'marker.txt'), 'old env\n')
+  const ran = []
+  const r = await envMod.runEnv({
+    id: 'pyver', root, execute: true, manifest: {}, pythonVersion: '3.11',
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push(argv.slice())
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.strictEqual(r.ok, true, r.error)
+  assert.ok(fs.existsSync(path.join(dir, '.venv')),
+    '目录不能由 Node 删：平台自身的批量删除保护会拦下上万文件的删除')
+  const rebuilt = (r.stepsRun || []).find((s) => s.code === 'REBUILT')
+  assert.ok(rebuilt, '重建这个动作要在步骤里写出来，不能让界面看起来什么都没发生')
+  assert.match(rebuilt.outputZh, /3\.10/)
+  assert.match(rebuilt.outputZh, /3\.11/)
+  const venvStep = ran.find((a) => a.includes('venv'))
+  assert.ok(venvStep && venvStep.includes('3.11'), `第一步要按目标版本建：${String(venvStep)}`)
+  assert.ok(venvStep.includes('--clear'),
+    `换版本必须清空旧环境，清空交给 uv：${venvStep.join(' ')}`)
+})
+
+test('目标版本与已装版本相同：不动已有环境', async () => {
+  const { root, engineDir: dir } = mkdtempEngineWithManifest('pyver2', 'requirements.txt')
+  fs.mkdirSync(path.join(dir, '.venv'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.venv', 'pyvenv.cfg'), 'version_info = 3.11\n')
+  const r = await envMod.runEnv({
+    id: 'pyver2', root, execute: true, manifest: {}, pythonVersion: '3.11',
+    runStep: async () => ({ ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }),
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  assert.ok(!(r.stepsRun || []).some((s) => s.code === 'REBUILT'), '版本一致时不许重建')
+  assert.ok(fs.existsSync(path.join(dir, '.venv')), '版本一致时环境要留着')
+})

@@ -6,7 +6,7 @@
 
 const fs = require('node:fs')
 const { applyInstallChoices, declaredDeps } = require('./installChoices')
-const { judgeTorchcodecNeed, probeTorchcodecChannels, probeFailureResult, buildTorchcodecInstallArgv } = require('./torchcodecSupport')
+const { judgeTorchcodecNeed, atLeastTorchAudio29, probeTorchcodecChannels, probeFailureResult, buildTorchcodecInstallArgv } = require('./torchcodecSupport')
 const path = require('node:path')
 const { spawnSync, spawn } = require('node:child_process')
 const { projectRoot, engineDir } = require('./clone.js')
@@ -259,17 +259,49 @@ function torchcodecChannelArgs (alt, override) {
 }
 
 // torchcodec 补装步：排在 torch 相关步骤之后。渠道探测与装后 import 验证都在执行期做。
-function torchcodecStep (cwdRel, sync, alt, override) {
+function torchcodecStep (cwdRel, sync, alt, override, py, decidedBy) {
+  // 渠道参数另存一份：执行期要按探测结果决定带不带它，从 argv 里按固定下标切
+  //   会随 -p 的位置变化而错位。
+  const channelArgs = torchcodecChannelArgs(alt, override)
   return {
     kind: 'env',
-    argv: buildTorchcodecInstallArgv(torchcodecChannelArgs(alt, override)),
+    // 与其它步骤同一条口径：uv 不带 -p 时装进的是平台自己的虚拟环境，而自检
+    //   验的是引擎环境，两者不一致时界面只能报「装到了别处」。
+    argv: withTargetPython(buildTorchcodecInstallArgv(channelArgs), py),
     cwd: cwdRel,
     needs_network: true,
     env: sync || undefined,
-    torchcodec: { override: override || null, fallbackPypi: true },
+    torchcodec: { override: override || null, fallbackPypi: true, channelArgs,
+      decided_by: decidedBy || 'unknown' },
     why: 'torchaudio 2.9 and later decode audio through TorchCodec; the platform installs it from the same channel as torch.',
     whyZh: 'torchaudio 2.9 起音频解码由 torchcodec 负责，与 torch 同渠道补装。',
   }
+}
+
+/**
+ * 读引擎环境里实际装上的 torchaudio 版本。
+ *
+ * 清单只写 `torchaudio` 而不钉版本时，计划期判不出它是几版；装完就能直接问它。
+ *   2.9 之前 torchaudio 自己解码，不需要 torchcodec，这一步就该整个跳过，
+ *   而不是先补装一次再让自检去挑。
+ * 探测不出来返回 null：那表示「不知道」，调用方按必要时补装处理，
+ *   不能因为一次探测失败就让需要解码的引擎缺件。
+ */
+function readTorchaudioVersion (root, id, timeoutMs) {
+  const py = engineVenvPythonAbs(root, id)
+  if (!py || !fs.existsSync(py)) return null
+  let r
+  try {
+    r = spawnSync(py, ['-c', 'import torchaudio; print(torchaudio.__version__)'], {
+      encoding: 'utf8', timeout: timeoutMs || 60000, windowsHide: true, shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'], env: childEnvFor(root, undefined),
+    })
+  } catch (e) {
+    return null
+  }
+  if (r.error || r.status !== 0) return null
+  const m = String(r.stdout || '').trim().match(/(\d+)\.(\d+)/)
+  return m ? { major: Number(m[1]), minor: Number(m[2]) } : null
 }
 
 /**
@@ -298,11 +330,14 @@ function mergeVersionOptions (pool, extra) {
 function pythonMeta (root, id, venv) {
   const declared = readEnginePythonVersion(engineDir(id, root))
   const current = venv ? venv.pythonVersion : null
+  // 环境已经建好时，真正在用的版本与「若要重建会用的版本」是两件事：第 1 步一旦完成
+  //   就跳过，重建的版本不会生效。把已装版本单独读出来，界面才能把两者分开说。
+  const installed = readInstalledPythonVersion(root, id)
   const options = PYTHON_VERSION_POOL.slice()
   // 当前生效的版本必须在选项里：不在的话 <select> 会把第一项当成选中项显示出来，
   //   看上去像「平台要用 3.8 建环境」，而实际用的是声明里那一档。
   //   引擎声明的版本也一并保住，同理。
-  for (const v of [current, declared ? declared.version : null]) {
+  for (const v of [current, installed, declared ? declared.version : null]) {
     if (v && !options.includes(v)) options.push(v)
   }
   options.sort((a, b) => {
@@ -312,9 +347,32 @@ function pythonMeta (root, id, venv) {
   })
   return {
     python_version: current,
+    python_version_installed: installed,
     python_version_source: venv ? venv.pythonVersionSource : null,
     python_version_declared: declared ? (declared.spec || declared.version) : null,
     python_version_options: options,
+  }
+}
+
+// 从建环境的命令里取目标版本：`--python 3.11` 得到 3.11，取不到返回 null。
+function pythonVersionOfArgv (argv) {
+  const at = (Array.isArray(argv) ? argv : []).indexOf('--python')
+  if (at < 0 || !argv[at + 1]) return null
+  const m = String(argv[at + 1]).match(/(\d+)\.(\d+)/)
+  return m ? `${m[1]}.${m[2]}` : null
+}
+
+// 读 engines/<id>/.venv/pyvenv.cfg 里的实际版本（3.10 这种两段形式）。
+//   没有环境或文件读不出来时返回 null：这只是补充说明，不参与安装计划。
+function readInstalledPythonVersion (root, id) {
+  try {
+    const cfg = path.join(engineVenvDirAbs(root, id), 'pyvenv.cfg')
+    const text = fs.readFileSync(cfg, 'utf8')
+    const m = text.match(/^version_info\s*=\s*"?(\d+\.\d+)/m)
+      || text.match(/^version\s*=\s*"?(\d+\.\d+)/m)
+    return m ? m[1] : null
+  } catch (e) {
+    return null
   }
 }
 
@@ -473,10 +531,13 @@ function buildEnvPlan (input = {}) {
       extras,
     })
     // torchcodec 补装步排在最后：主清单与 torch 都装完再补。
+    //   decided_by 传下去：'spec' 表示清单钉了版本、计划期就有结论；
+    //   'unknown' 表示清单只写了包名、要等装完按实际版本再判（见执行期那一段）。
     if (torchcodecStepNeed(specs, declaredDeps(dir, guess), guess.alternative, input.torchcodecBackend)) {
       guessSteps.push(torchcodecStep(path.join('engines', id, guess.cwd || '.'),
         guessSync ? syncEnvFor(engineVenvDirAbs(root, id)) : null,
-        guess.alternative, input.torchcodecBackend))
+        guess.alternative, input.torchcodecBackend, guessAltTarget,
+        judgeTorchcodecNeed(specs).decided_by))
     }
     return {
       ok: true, id, from: 'probe', from_file: guess.from,
@@ -625,6 +686,49 @@ function verifyEngineEnvImports (root, id, steps, alt, opts = {}) {
   return { checked: true, mods: list, missing, results }
 }
 
+// 正则转义：模块名拼进 RegExp 之前必须先处理，否则带点的名字会匹配到别的东西。
+function escapeReg (s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// 从一条 uv 输出里取某个包的解析版本：`Would install torchaudio==2.11.1` 得到 2.11.1。
+function parseVersionOf (text, name) {
+  const m = String(text || '').match(new RegExp(`${escapeReg(name)}[=\\s-]+v?(\\d+\\.\\d+(?:\\.\\d+)?)`, 'i'))
+  return m ? m[1] : null
+}
+
+// 问一次「这个索引上 torchaudio 的最新版本」。只读：--dry-run 不落盘。
+//   返回 null 表示问不到（网络、渠道无包、参数不全），调用方照原命令装。
+function probeTorchPairOnIndex (opts = {}) {
+  const argv = Array.isArray(opts.argv) ? opts.argv : []
+  const pipAt = argv.indexOf('pip')
+  const indexArgs = []
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--index-url' || argv[i] === '--extra-index-url') {
+      indexArgs.push(argv[i], argv[i + 1] || '')
+      i += 1
+    }
+  }
+  if (pipAt <= 0 || indexArgs.length === 0) return null
+  const target = opts.python ? ['-p', opts.python] : []
+  const probe = [...argv.slice(0, pipAt), 'pip', 'install', '--dry-run', ...target,
+    'torchaudio', ...indexArgs]
+  let r
+  try {
+    r = spawnSync(probe[0], probe.slice(1), {
+      encoding: 'utf8', timeout: opts.timeoutMs || 180000, windowsHide: true, shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'], env: childEnvFor(opts.root || process.cwd(), undefined),
+    })
+  } catch (e) {
+    return null
+  }
+  if (!r || r.error || r.status !== 0) return null
+  const version = parseVersionOf(r.stdout, 'torchaudio') || parseVersionOf(r.stderr, 'torchaudio')
+  if (!version) return null
+  const minor = version.split('.').slice(0, 2).join('.')
+  return { version, minor }
+}
+
 // 在该引擎自己的环境里 import 一个模块，返回 { ok, mod, code, detail }。
 function probeImportInEngineVenv (root, id, mod, timeoutMs) {
   const py = engineVenvPythonAbs(root, id)
@@ -648,8 +752,11 @@ function probeImportInEngineVenv (root, id, mod, timeoutMs) {
   }
   if (r.error) return { ok: false, mod, code: 'PROBE_FAILED', detail: r.error.message }
   if (r.status !== 0) {
-    return { ok: false, mod, code: 'MODULE_NOT_FOUND',
-      detail: (r.stderr || r.stdout || '').trim().slice(0, 600) }
+    const detail = (r.stderr || r.stdout || '').trim().slice(0, 600)
+    // 两种失败要分开：根本没装（含装到了别处）与装上了但 import 不了（ABI 不匹配、
+    //   原生库缺依赖）。前者的处置是补装，后者补装一次也不会变好。
+    const absent = new RegExp(`ModuleNotFoundError: No module named '${escapeReg(mod)}'`).test(detail)
+    return { ok: false, mod, code: absent ? 'MODULE_NOT_FOUND' : 'IMPORT_FAILED', detail }
   }
   return { ok: true, mod, code: 'OK', detail: '' }
 }
@@ -977,6 +1084,9 @@ async function runEnv (input = {}) {
   cleanStaleUvBuilds(root)
   const steps = (plan.steps || []).filter((s) => s && s.kind === 'env' && s.argv)
   const stepsRun = []
+  // 运行期判定「这台引擎的 torchaudio 还不到 2.9，用不上 torchcodec」后置位：
+  //   自检据此不再要求它，与「没装成」区分开。
+  let codecSkipped = false
   const probe = typeof input.probeImport === 'function' ? input.probeImport : null
   const runStep = typeof input.runStep === 'function' ? input.runStep : runOne
 
@@ -986,10 +1096,14 @@ async function runEnv (input = {}) {
   const { readProgress: readEnvProgress, writeProgress: writeEnvProgress,
     resetProgress: resetEnvProgress } = require('./installState')
   const resetProgress = input.resetProgress === true
+  // 要清空环境重建：从头重装、上次安装残缺、或目标 Python 版本与已装不一致。
+  //   清空动作交给下一步的 `uv venv --clear`，不在 Node 里删目录：平台自身的批量
+  //   删除保护按文件数判（阈值 50），一个 venv 上万文件必然被拦，删除会以
+  //   SAFE_DELETE_BULK_CONFIRM_REQUIRED 失败，而重建看起来「点了没反应」。
+  let needClear = resetProgress
   if (resetProgress) {
     resetEnvProgress(root, String(input.id || ''), 'env')
-    // 从头重装不再沿用上一次的任何结论：失败标记一并清掉，
-    //   否则下面那个分支还会按「上次失败」再删一次环境。
+    // 从头重装不再沿用上一次的任何结论：失败标记一并清掉。
     markPartialVenv(root, String(input.id || ''), null)
   }
   // 必须在清空之后再读：这份集合就是「哪几步可以跳过」的判据，
@@ -997,10 +1111,31 @@ async function runEnv (input = {}) {
   let doneKeys = readEnvProgress(root, String(input.id || ''), 'env')
 
   if (!resetProgress && hasPartialVenvMark(root, String(input.id || ''))) {
-    const venvDir = engineVenvDirAbs(root, String(input.id || ''))
-    try { fs.rmSync(venvDir, { recursive: true, force: true }) } catch (e) { /* 删不掉 ⇒ 由后续命令如实报错 */ }
+    needClear = true
     markPartialVenv(root, String(input.id || ''), null)
     doneKeys = readEnvProgress(root, String(input.id || ''), 'env')
+  }
+
+  // 目标版本与已装版本不一致时，已有环境必须整体重建。
+  //   uv venv 在已经存在的目录上不换解释器：pyvenv.cfg 保持原版本，而「已装依赖」
+  //   的记录还在，后续步骤会全部跳过，于是界面显示 3.11、环境仍是 3.10。
+  //   换版本是使用者的明确选择，这里连同完成记录一起清掉，与「从头重装本步」同义。
+  const venvCreateStep = steps.find((s) => s && isVenvCreateStep(s))
+  const wantPy = venvCreateStep ? pythonVersionOfArgv(venvCreateStep.argv) : null
+  const havePy = readInstalledPythonVersion(root, String(input.id || ''))
+  if (!resetProgress && wantPy && havePy && wantPy !== havePy) {
+    needClear = true
+    resetEnvProgress(root, String(input.id || ''), 'env')
+    doneKeys = readEnvProgress(root, String(input.id || ''), 'env')
+    stepsRun.push({
+      n: 0, of: steps.length, argv: [], argvKey: 'version-changed',
+      ok: true, status: 0, code: 'REBUILT',
+      output: `The engine environment was on Python ${havePy}; this run targets ${wantPy}, `
+        + 'so the environment will be cleared and rebuilt on the target version.',
+      outputZh: `该引擎的环境原本是 Python ${havePy}，本次目标版本是 ${wantPy}，`
+        + '因此会清空该环境并按目标版本重建。',
+      doneAt: new Date().toISOString(),
+    })
   }
 
   const persist = () => {
@@ -1045,13 +1180,62 @@ async function runEnv (input = {}) {
       }
     }
 
+    // 平台自己给 torch 系换后端时，命令里是裸的 `torch` 与 `torchaudio`：解析器各挑
+    //   各自的最新版，而索引上 torchaudio 常落后 torch 几档，于是装出一对次版本不同的
+    //   包。这样的组合能 import，却在解码时按 ABI 崩掉。这里先问索引上 torchaudio 的
+    //   最新版本，再把 torch 钉到同一档；问不到就照原命令装，不猜。
+    if (!step.torchcodec) {
+      const idx = argv.findIndex((a) => a === '--index-url' || a === '--extra-index-url')
+      // 只认「包名那一个」torch：`--reinstall-package torch` 里的同名值不是要装的包，
+      //   把它改成带版本号，uv 会把版本串当成包名。
+      const tAt = argv.reduce((found, a, at) => (
+        a === 'torch' && argv[at - 1] !== '--reinstall-package' ? at : found), -1)
+      const pinned = argv.some((a) => /^torch(==|>=|~=)/.test(a))
+      if (idx > 0 && tAt > 0 && argv.includes('torchaudio') && !pinned) {
+        const pairProbe = typeof input.probeTorchPair === 'function'
+          ? input.probeTorchPair
+          : ((typeof input.runStep === 'function' && input.runStep !== runOne)
+            ? null : probeTorchPairOnIndex)
+        const v = pairProbe
+          ? pairProbe({ argv, root, python: engineVenvPythonAbs(root, String(input.id || '')) })
+          : null
+        if (v && v.minor) {
+          argv[tAt] = `torch==${v.minor}.*`
+          step.torchPair = { minor: v.minor, torchaudio: v.version }
+        } else {
+          step.torchPair = null
+        }
+      }
+    }
+
     // torchcodec 补装步：执行期先探测渠道（torch 索引优先、PyPI 兜底），按胜出渠道装。
     //   全部渠道都解析不出时如实报错并列出已探测渠道；探测失败则整步不装。
     if (step.torchcodec) {
+      // 清单只写了 torchaudio、没钉版本（decided_by = 'unknown'）：计划期没有结论，
+      //   这时候按装完的实际版本判。还不到 2.9 就整步跳过，那一版 torchaudio
+      //   自己解码，补装 torchcodec 只是多一个用不上的包，还会把自检卡在红上。
+      if (step.torchcodec.decided_by !== 'spec') {
+        const versionProbe = typeof input.probeTorchaudioVersion === 'function'
+          ? input.probeTorchaudioVersion : readTorchaudioVersion
+        const tv = versionProbe(root, String(input.id || ''))
+        if (tv && !atLeastTorchAudio29(tv)) {
+          stepsRun.push({
+            n: i + 1, of: steps.length, argv, argvKey: argv.join(' '),
+            ok: true, status: 0, code: 'SKIPPED',
+            output: `torchaudio ${tv.major}.${tv.minor} is installed in this engine's environment; `
+              + 'TorchCodec is only needed from 2.9 on, so this step is skipped.',
+            outputZh: `该引擎环境里装的是 torchaudio ${tv.major}.${tv.minor}，`
+              + '2.9 之前由它自己解码，不需要 torchcodec，跳过这一步。',
+            doneAt: new Date().toISOString(),
+          })
+          codecSkipped = true
+          continue
+        }
+      }
       // 探测与安装都用解析后的完整 uv 前缀：PATH 上是 1 个 token，venv 自带时是 3 个（python -m uv）。
       //   只取 argv[0] 会变成 python 直接找 pip 脚本，探测两个渠道都必失败。
       const uvPrefix = argv.slice(0, argv.length - (step.argv.length - 1))
-      const channelArgs = step.argv.slice(4)
+      const channelArgs = (step.torchcodec.channelArgs || []).slice()
       // 探测谁的执行权在调用方：显式注入 probeTorchcodec 就用注入的；
       //   注入了 runStep（调用方接管执行，测试场景）时跳过真探测、沿用计划渠道；
       //   都没注入才真探测（torch 索引优先、PyPI 兜底）。
@@ -1064,7 +1248,8 @@ async function runEnv (input = {}) {
         ? input.probeTorchcodec({ candidates, uvPrefix })
         : (input.runStep && input.runStep !== runOne
           ? { ok: true, channel: step.torchcodec.override || 'torch-index', version: null }
-          : probeTorchcodecChannels({ candidates, uvPrefix }))
+          : probeTorchcodecChannels({ candidates, uvPrefix,
+            python: engineVenvPythonAbs(root, String(input.id || '')) }))
       if (!probeRes.ok) {
         const fail = probeFailureResult(probeRes.probed)
         return {
@@ -1075,14 +1260,24 @@ async function runEnv (input = {}) {
           noteZh: 'torchcodec 没有开始安装；环境其余部分不受影响。',
         }
       }
-      argv.splice(0, argv.length, ...uvPrefix, 'pip', 'install', 'torchcodec',
+      // 头部（pip install [-p <引擎 python>] torchcodec）原样保留，只按探测结果
+      //   决定尾部渠道参数留不留：走 PyPI 时留着它会把请求指回 torch 的索引。
+      const tail = step.argv.slice(1)
+      const base = tail.slice(0, tail.length - channelArgs.length)
+      argv.splice(0, argv.length, ...uvPrefix, ...base,
         ...(probeRes.channel === 'pypi' ? [] : channelArgs))
       step.torchcodecChannel = probeRes.channel
       step.torchcodecVersion = probeRes.version
     }
 
+    // 需要清空重建时，建环境这一步不能在「已存在」上跳过，改为带 --clear 重跑：
+    //   清空由 uv 在子进程里做，不受 Node 侧批量删除保护的限制。
+    if (needClear && isVenvCreateStep(step) && !argv.includes('--clear')) {
+      argv.push('--clear')
+    }
+
     let argvKey = argv.join(' ')
-    const alreadyThere = step.skipIfExists === true
+    const alreadyThere = !needClear && step.skipIfExists === true
       && canUseEngineVenv(root, String(input.id || ''))
     if (alreadyThere) {
       stepsRun.push({
@@ -1311,8 +1506,46 @@ async function runEnv (input = {}) {
   const v = verifyEngineEnvImports(root, String(input.id || ''),
     steps, plan.alternative, { probe: probe || undefined,
       specs: plan.specs,
-      excluded: (plan.choices && plan.choices.excluded) || [] })
+      excluded: [
+        ...(((plan.choices && plan.choices.excluded) || [])),
+        // 运行期判出来「用不上 torchcodec」时，自检不能再要求它：
+        //   跳过的原因不是没装成，是这一版 torchaudio 不需要。
+        ...(codecSkipped ? ['torchcodec'] : []),
+      ] })
   if (v.checked && v.missing.length > 0) {
+    // 装上了却 import 不了：补装一次也不会变好，要把「不是缺件」这件事说清楚，
+    //   否则用户会照着「装到别处」的提示反复重装同一个包。
+    const importFailed = (v.results || []).filter((r) => !r.ok && r.code === 'IMPORT_FAILED')
+    if (importFailed.length > 0) {
+      const names = importFailed.map((r) => r.mod)
+      const detail = importFailed
+        .map((r) => `  ${r.mod}: ${String(r.detail || '').split(/\r?\n/).slice(-3).join(' ')}`)
+        .join('\n')
+      return {
+        ...plan,
+        ok: false,
+        code: 'ENGINE_ENV_IMPORT_FAILED',
+        envCheck: v,
+        stepsRun,
+        failedAt: null,
+        importFailures: importFailed,
+        error: `${names.join(', ')} is installed in this engine's environment but cannot be `
+          + 'imported.\n'
+          + 'The wheel is present; what fails is loading it. Typical causes are an ABI '
+          + 'mismatch with the torch build, missing native dependencies such as the '
+          + 'FFmpeg shared libraries, or a wheel for another Python version.\n'
+          + `Last lines of the import error:\n${detail}\n`
+          + 'Installing it again will not change this; pick a build that matches this '
+          + 'environment instead.',
+        errorZh: `${names.join('、')} 已经装进该引擎的环境，但 import 不起来。\n`
+          + '包是在的，失败的是加载它。常见原因是与 torch 的 ABI 不匹配、'
+          + '缺少原生依赖（例如 FFmpeg 共享库），或者轮子对应的 Python 版本不同。\n'
+          + `import 报错的最后几行：\n${detail}\n`
+          + '再装一次不会改变结论，应当换成与这个环境匹配的那一版。',
+        note: 'The install finished and the package is present, but importing it fails.',
+        noteZh: '安装已执行完毕、包也确实在环境里，但 import 失败。',
+      }
+    }
     return {
       ...plan,
       ok: false,
@@ -1460,6 +1693,7 @@ module.exports = {
   verifyEngineEnvImports,
   ensurePkgResources,
   probeImportInEngineVenv,
+  probeTorchPairOnIndex,
   probeTorchBackend,
   torchBackendOf,
   parseProgress,

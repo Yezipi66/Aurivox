@@ -2,8 +2,8 @@
 // bind 槽位：平台的固定词表，界面不许自己抄一份。
 //
 // 这条守卫守的是「平台认哪几个槽位」这一件事：
-//   平台 lib/engines/hostProfile.js 的 BIND_SLOTS 是唯一权威（4 个：
-//   text / ref_audio / ref_text / output_path；ref_text 是可选槽位）。
+//   平台 lib/engines/hostProfile.js 的 BIND_SLOTS 是唯一权威（5 个：
+//   text / phonemes / ref_audio / ref_text / output_path；ref_text 与 phonemes 是可选槽位）。
 //   界面手抄过一份 6 个的（多出 ref_lang / text_lang / out，以及当时平台还没有的 ref_text）。
 //   平台不认的那几个在加载名片时才拒（hostProfile.js:230 抛
 //   ENGINE_HOST_CONTRACT_INVALID），不是填的时候拒
@@ -32,8 +32,10 @@ function stripComments (text) {
     .replace(/^\s*\/\/.*$/gm, '')
 }
 
-test('平台只认这四个槽位（这条守卫的前提是平台那份没变）', () => {
-  assert.deepStrictEqual(BIND_SLOTS, ['text', 'ref_audio', 'ref_text', 'output_path'],
+test('平台只认这五个槽位（这条守卫的前提是平台那份没变）', () => {
+  // 这条故意写死清单：平台真要加槽位，必须连界面一起改并在这里登记，
+  //   不许「平台悄悄多认一个、界面还按老的画」。
+  assert.deepStrictEqual(BIND_SLOTS, ['text', 'phonemes', 'ref_audio', 'ref_text', 'output_path'],
     `平台的 BIND_SLOTS 变了：${JSON.stringify(BIND_SLOTS)}`)
 })
 
@@ -44,6 +46,13 @@ test('/wizard/spec 把平台的槽位原样送出来', () => {
     '/wizard/spec 没有 bindSlots：界面就没有槽位清单的来源')
   assert.deepStrictEqual(spec.bindSlots, BIND_SLOTS,
     '/wizard/spec 的 bindSlots 与平台不一致')
+})
+
+test('/wizard/spec 下发的契约版本就是平台常量', () => {
+  // 新建名片时前端照它填 contract_version；前端手抄一个数字必然与平台漂移。
+  const { buildSpec } = require(SPEC)
+  const { CONTRACT_VERSION } = require(path.join(ROOT, 'lib/engines/contract'))
+  assert.strictEqual(buildSpec().contractVersion, CONTRACT_VERSION)
 })
 
 test('specbridge 直接取平台那份，不自己抄一份', () => {

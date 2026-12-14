@@ -179,9 +179,13 @@ def _seed_torch_cuda(seed):
 # ⇒ 又是「夹具比现实简单」造成的假绿，和 requires_reference_audio 同一类：
 # 探针里那台假引擎的 init_args 是写死的字面值，不带占位符。
 # 占位符表故意和 launchPlan.js 的 PLACEHOLDERS 对齐（那边是
-# host/port/root/engine_dir/checkpoints）。这里只认路径那三个：构造一个
-# 模型对象不需要知道自己监听在哪。两边同名同义，别让它们分叉。
-_PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+# host/port/root/engine_dir/checkpoints，再加上名片声明的 launch 位位名）。这里只认路径
+# 那几个：构造一个模型对象不需要知道自己监听在哪；位名那一份从 runtime.slot_paths 读。
+# 两边同名同义，别让它们分叉。
+# 词法也只有一条，跟 JS 侧共用 lib/engines/placeholder.js：成对的花括号都算占位符。
+# 字符集收窄到 [a-z_]+ 时，{model_1}、{s2-pro} 这类名字连匹配都匹配不上，
+# 一个字面量原样传给上游，报的错跟名片毫无关系，正是上面说要治的那一种。
+_PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
 
 
 def _venv_python(venv_dir):
@@ -253,7 +257,7 @@ def _placeholder_values(profile):
     # 解释器」。名片里写 `runtime.python` 已经有了， 不该逼作者再抄一遍
     # 抄两遍就会有一天只改了其中一遍，而且不报错。
     py = runtime.get("python")
-    return {
+    values = {
         "root": root,
         "engine_dir": engine_dir,
         "engine_python": _venv_python(os.path.abspath(os.path.join(root, py))) if py else None,
@@ -261,6 +265,13 @@ def _placeholder_values(profile):
         # 上游不该关心我们的目录约定。
         "checkpoints": os.path.abspath(os.path.join(root, ckpt)) if ckpt else None,
     }
+    # 每个 launch 位一个占位符，位名 → 那一份路径由启动计划算好写进这份 JSON
+    # （launchPlan.js 的 slot_paths 经 hostProfile.js 落到 runtime.slot_paths）。
+    # 宿主不重算 <底模目录>/<位名> 那条磁盘规则：同一个事实两处写，迟早不一致。
+    for name, slot_path in (runtime.get("slot_paths") or {}).items():
+        if slot_path:
+            values[name] = slot_path
+    return values
 
 
 def _sys_path_dirs(profile):
@@ -449,7 +460,7 @@ def _apply_hook(hook_cfg, bind_source):
 
 # call.bind 的槽位。与 lib/engines/hostProfile.js 的 BIND_SLOTS 同一张表，有测试盯着两边一致。
 #   定义在这里是因为下面那两处都要用它：按开关名发值（build_cli_argv）与按位置发值（占位符）。
-BIND_SLOTS = ("text", "ref_audio", "ref_text", "output_path")
+BIND_SLOTS = ("text", "phonemes", "ref_audio", "ref_text", "output_path")
 
 # 槽位占位符：命令行上没有开关名的位置参数，只能按位置给值。
 #   名字只有一个来源，就是上面列出的四个槽位：多写一份清单，迟早有一处改漏。
@@ -473,6 +484,13 @@ def argv_slot_names(argv):
 # ---------------------------------------------------------------------------
 # 1.5) kind="cli"：一个参数 → 命令行上的 0..N 个词
 # ---------------------------------------------------------------------------
+# 平台词「不指定」：请求体里那个参数的值是它时，那个开关整个不上命令行。
+# 它与 lib/engines/payload.js 的 NO_SET_LANG 是同一个词，两份各写一处：那一份管 Node
+# 这一侧，这一份管宿主这一侧，跨语言的两侧没有共享常量可读。写成大写是因为语种码在这个
+# 域里都是小写，而语种那一格收用户自己打的值，大写的那一个词撞不上一个真取值。
+NO_SET_LANG = "NO_SET"
+
+
 # 这一段是 `call.args` 那份表的唯一解释处，而且它必须穷举：没有
 # 「其余情况看着办」的分支。看着办 = 宿主替名片作者猜，猜错不报错，
 # 只是那个开关没上命令行，声音悄悄变了。
@@ -503,6 +521,12 @@ def _render_cli_arg(name, entry, value):
     if _is_absent(value):
         return []
     style = entry.get("style") or "value"
+
+    # 「不发」在三种 style 上都该是「一个词都不上命令行」，所以判在 style 分支之前：
+    # 值 None 那一条只盖到 style="value"，而 boolean_optional 拿到一个 falsy 会拼出
+    # --no-xxx，那是发一个相反的意思，不是不发。
+    if value == NO_SET_LANG:
+        return []
 
     if style == "boolean":
         # 真才出现；假就整个不出现（上游没有否定式可用）
@@ -881,17 +905,22 @@ class Engine(object):
 
     # -- 合成 ---------------------------------------------------------------
     def synthesize(self, text, ref_audio_path, call_params, seed=None, method_cfg=None,
-                   ref_text=None):
-        """返回 (wav_bytes, meta)。ref_text 是参考音频里念的那句话，没给就是 None。"""
+                   ref_text=None, phonemes=None):
+        """返回 (wav_bytes, meta)。ref_text 是参考音频里念的那句话，没给就是 None。
+
+        phonemes 非空时这一趟走「整段音素」：调用方已经给出读音串，平台不再把文本
+        交给上游的 G2P（那一步正是要绕开的）。往哪个槽位送由名片 call.bind.phonemes 说。
+        """
         if self.kind == "cli":
             # cli 形态不接 call.methods：命令行只有一个入口，「切方法」要
             # 的是另一套 argv 模板，没写就不许假装支持。
             return self._synthesize_cli(text, ref_audio_path, call_params, seed,
-                                        ref_text=ref_text)
+                                        ref_text=ref_text, phonemes=phonemes)
         return self._synthesize_python(text, ref_audio_path, call_params, seed,
-                                       method_cfg, ref_text=ref_text)
+                                       method_cfg, ref_text=ref_text, phonemes=phonemes)
 
-    def _synthesize_cli(self, text, ref_audio_path, call_params, seed=None, ref_text=None):
+    def _synthesize_cli(self, text, ref_audio_path, call_params, seed=None, ref_text=None,
+                        phonemes=None):
         returns = self.call.get("returns", "file")
         params = dict(call_params)
         if seed is not None and self.seed_plan.mode == "arg":
@@ -922,15 +951,18 @@ class Engine(object):
             elif returns == "dir":
                 # 引擎自己起文件名：给它一个空目录，事后再从里面取那个音频。
                 out_dir = tempfile.mkdtemp(prefix="host_out_")
+            # 整段音素时 text 不上命令行：同一个槽位先后给两份文本，上游取哪一份
+            #   取决于它的参数顺序，而那不是名片能保证的事。
             argv = build_cli_argv(
                 self.call, self.profile,
-                {"text": text, "ref_audio": ref_audio_path,
+                {"text": "" if phonemes else text, "ref_audio": ref_audio_path,
                  "ref_text": ref_text,
+                 "phonemes": phonemes,
                  "output_path": out_dir if returns == "dir" else out_path},
                 params)
 
             t0 = time.time()
-            payload = stdin_payload(self.call, text)
+            payload = stdin_payload(self.call, phonemes if phonemes else text)
             proc = subprocess.Popen(
                 argv, cwd=_resolve_cwd(self.profile),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -1023,7 +1055,7 @@ class Engine(object):
                 shutil.rmtree(out_dir, ignore_errors=True)
 
     def _synthesize_python(self, text, ref_audio_path, call_params, seed=None, method_cfg=None,
-                           ref_text=None):
+                           ref_text=None, phonemes=None):
         bind = self.call["bind"]
         returns = self.call.get("returns", "file")
         # 一次请求一个方法。call.methods 里每个方法可以带自己
@@ -1039,9 +1071,23 @@ class Engine(object):
 
         # 空值不往下游传：与 cli 形态同一条判据（见 _is_absent）。空串作为 kwargs
         #   到了上游常常是「有一个空路径」或「有一段空文本」，比不传更容易出错。
-        kwargs = {k: v for k, v in call_params.items() if not _is_absent(v)}
+        # 「不指定」在这条出口上同样不是一个值：它得整个不在 kwargs 里，上游方法才会
+        #   用它自己那个默认。留着一个平台词在上游的参数表里，等于让上游去读它。
+        kwargs = {k: v for k, v in call_params.items()
+                  if not _is_absent(v) and v != NO_SET_LANG}
         _apply_param_aliases(self.call, kwargs)
-        kwargs[bind["text"]] = text
+        # 整段音素：调用方直接给读音串，文本不进 kwargs。上游再拿文本走一次 G2P，
+        #   就等于把调用方刚改掉的读音又改回去了。槽位由名片声明；没声明的那台
+        #   平台侧先拦过，这里再兜一次，免得把串塞进一个不认它的方法。
+        if phonemes:
+            slot = bind.get("phonemes")
+            if not slot:
+                raise RuntimeError(
+                    "这台引擎的 call.bind 没有 phonemes 槽位：它收不了整段音素串。"
+                    "要开这个入口，先在名片里写 call.bind.phonemes。")
+            kwargs[slot] = phonemes
+        else:
+            kwargs[bind["text"]] = text
         # 方法级 requires_ref_audio=False（用内置音色，不要参考音频），而顶层 bind
         # 有 ref_audio ⇒ merge 之后 merged 仍带它 ⇒ 宿主把参考音频塞进
         # kwargs ⇒ 上游报
@@ -1059,7 +1105,8 @@ class Engine(object):
             kwargs[bind["ref_text"]] = ref_text
         # vc 这类方法不读 text（它转换已有音频）：硬塞一个空串会让上游
         # 以为「有个空文本要念」而多产出几秒静音，或直接报错。
-        if not str(text or "").strip():
+        #   bind 里可能根本没有 text 槽位：整段音素那一趟只声明 phonemes（见上面的分支）。
+        if bind.get("text") and not str(text or "").strip():
             kwargs.pop(bind["text"], None)
 
         # 有些上游方法签名上必填、但在实际走的那条
@@ -1316,9 +1363,45 @@ def _object_rate(obj):
 #   "tuple_sr_audio"  (int_sample_rate, numpy_int16_array)（GPT-SoVITS 的 TTS.run() 就是这样）
 #                     音频已经是 int16 整数，宿主直接夹限即可，不许再乘 32767：
 #                     否则会将 PCM 整数值当成浮点再放大，输出爆音。
+#   "attrs"           对象，按属性路径取音频：{"shape": "attrs", "audio": "output.audio",
+#                     "sample_rate": 24000}（kokoro 的 KPipeline.Result.output.audio）。
+#                     音频是归一化浮点，与 "dict" 同一套缩放；区别只在「怎么从一块里取出来」。
 # 新形状要进来就得先在这张表报到，而不是在 _unpack_generator_item 里悄悄多认一种，
 # 免得将来再来一种形状时，没人知道这个函数已经认了几种。
-GENERATOR_ITEM_SHAPES = ("dict", "tuple_sr_audio")
+GENERATOR_ITEM_SHAPES = ("dict", "tuple_sr_audio", "attrs")
+
+
+def _item_shape_spec(spec):
+    """把 call.generator_item 归一成 (形状名, 这一种的参数)。
+
+    两种写法：字符串就是形状名（没有参数）；对象要带 "shape"，其余键交给那一种形状
+    自己解释。写成对象而形状名不认识时照样报错，不猜。
+    """
+    if spec is None:
+        return "dict", {}
+    if isinstance(spec, str):
+        return spec, {}
+    if isinstance(spec, dict) and isinstance(spec.get("shape"), str):
+        return spec["shape"], {k: v for k, v in spec.items() if k != "shape"}
+    raise RuntimeError(
+        "call.generator_item 写成了 %r：要么是形状名字符串，要么是带 shape 的对象"
+        % (spec,))
+
+
+def _dig_item(obj, dotted):
+    """按点分路径从一块产出里取值：先试键、再试属性，路径断了返回 None。
+
+    上游的产出是对象还是 dict 由它自己决定，平台不该为这件事要求它改形状。
+    """
+    cur = obj
+    for part in str(dotted).split("."):
+        if cur is None:
+            return None
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            cur = getattr(cur, part, None)
+    return cur
 
 
 def _unpack_generator_item(item, call_desc, item_shape):
@@ -1328,6 +1411,23 @@ def _unpack_generator_item(item, call_desc, item_shape):
     already_int16 = False 音频是归一化浮点 [-1, 1]，调用方负责缩放。
     采样率没有就是 None。
     """
+    shape, opts = _item_shape_spec(item_shape)
+    if shape == "attrs":
+        # 对象形状：音频在名片声明的那个属性路径上，采样率可以是常量，也可以是另一段路径。
+        audio_at = opts.get("audio")
+        if not str(audio_at or "").strip():
+            raise RuntimeError(
+                "call.generator_item 声明了 attrs 形状却没写 audio 路径：宿主猜不出音频在哪个属性上")
+        speech = _dig_item(item, audio_at)
+        if speech is None:
+            raise RuntimeError(
+                "%s 吐出来的那块上没有 %r（类型是 %s）"
+                % (call_desc, audio_at, type(item).__name__))
+        rate_spec = opts.get("sample_rate")
+        rate_raw = _dig_item(item, rate_spec) if isinstance(rate_spec, str) else rate_spec
+        # 与 "dict" 同一编码约定：归一化浮点，调用方负责缩放。
+        return speech, _positive_rate(rate_raw), False
+    item_shape = shape
     if item_shape not in GENERATOR_ITEM_SHAPES:
         raise RuntimeError(
             "call.generator_item 写的是 %r，宿主认得的是：%s"
@@ -1583,6 +1683,8 @@ class Handler(BaseHTTPRequestHandler):
         # text 允许为空：vc 这类方法转换的是已有音频，不读文本。
         # （validate_request 已按方法判过要不要 text。）
         text = str(body.get("text") or "")
+        # 整段音素串（可选）。给了它就走音素入口，文本按空处理，见 synthesize 的说明。
+        phonemes = str(body.get("phonemes") or "")
         # 名片声明式文本前缀（call.text_prefix）：宿主在调用前拼到文本开头，客户端发裸
         #   文本即可；已带前缀的文本不重复拼。前缀属于名片契约，不算引擎私有参数。
         prefix = str(prof.get("text_prefix") or "")
@@ -1602,7 +1704,8 @@ class Handler(BaseHTTPRequestHandler):
             eng.busy = True
             try:
                 data, meta = eng.synthesize(text, ref, call_params, seed=seed,
-                                            method_cfg=method_cfg, ref_text=ref_text)
+                                            method_cfg=method_cfg, ref_text=ref_text,
+                                            phonemes=phonemes)
                 eng.served += 1
             # SystemExit 同加载段：上游推理途中 sys.exit() 时照样回 500 带 traceback，
             #   请求不会变成一条没有回应的断连。
@@ -1646,13 +1749,16 @@ class Handler(BaseHTTPRequestHandler):
 #   由 profile.js 的 inferMaps 补上，名片不用写；profile.node.test.js 直接读本文件核对这几个键。
 # "method"：请求用它切推理方法（call.methods）。
 REQUEST_TEXT_KEY = "text"
+# 整段音素串：调用方自己给的读音，绕过上游 G2P。往哪个槽位送由 call.bind.phonemes 说。
+PHONEMES_KEY = "phonemes"
 REQUEST_REF_AUDIO_KEY = "reference_audio"
 REQUEST_REF_TEXT_KEY = "reference_text"
 # 旧名片显式写过 maps.reference_audio = "ref_audio_path"（平台照名片发这个键）。
 #   宿主照收，与 reference_audio 同义；两者都给时以 reference_audio 为准。
 LEGACY_REF_AUDIO_KEY = "ref_audio_path"
-CORE_KEYS = frozenset({REQUEST_TEXT_KEY, REQUEST_REF_AUDIO_KEY, REQUEST_REF_TEXT_KEY,
-                      LEGACY_REF_AUDIO_KEY, "seed", "format", "media_type", "method"})
+CORE_KEYS = frozenset({REQUEST_TEXT_KEY, PHONEMES_KEY, REQUEST_REF_AUDIO_KEY,
+                      REQUEST_REF_TEXT_KEY, LEGACY_REF_AUDIO_KEY, "seed", "format",
+                      "media_type", "method"})
 def request_ref_audio(body):
     """请求里的参考音频路径；没给或给了空串都是 None。"""
     ref = body.get(REQUEST_REF_AUDIO_KEY)
@@ -1777,7 +1883,10 @@ def validate_request(body, profile, seed_plan):
     mbind = mcfg.get("bind") or (profile.get("call") or {}).get("bind") or {}
     needs_text = mcfg.get("requires_text",
                           declares_text(profile.get("call") or {}, mcfg))
-    if needs_text and not str(body.get("text") or "").strip():
+    # 整段音素时文本按空处理：这一趟要的是读音串，上游不该再看到文本。
+    #   判据与 phonemes 那条入口同源，两处不能各写一遍字面量。
+    has_phonemes = bool(str(body.get(PHONEMES_KEY) or "").strip())
+    if needs_text and not has_phonemes and not str(body.get("text") or "").strip():
         return 400, "'text' is required and must not be empty", {}
 
     if mcfg.get("requires_ref_audio") is True:
@@ -1826,7 +1935,11 @@ def validate_request(body, profile, seed_plan):
                          % ref), {}
 
     # 未知键拦下不放行：拼错的参数名否则会被静默忽略，看起来像生效了。
-    known = CORE_KEYS | call_time | load_time
+    # 名片 maps 的落点也算合法键：平台的词（text_lang 一类）是经 maps 换成引擎自己的
+    #   键名才发出来的，只认平台的词会把这些映射过的键当成拼错，报出来的是
+    #   「unknown parameter(s)」，而该引擎的名片声明无误。
+    mapped = set((profile.get("maps") or {}).values())
+    known = CORE_KEYS | call_time | load_time | mapped
     if seed_plan.arg_name:
         known = known | {seed_plan.arg_name}
     unknown = sorted(k for k in body if k not in known)

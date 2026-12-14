@@ -1,6 +1,6 @@
 'use strict'
 // python 形态的入口候选：静态扫描类与方法，不导入任何模块。
-//   判据与命令行那条线同一套：收文本、参考音频、输出落点、模型这四类里至少两类，且收文本。
+//   判据：收文本的方法都列入；再按有没有参考音频、输出落点、模型分确定档与次级档排序。
 
 const { test } = require('node:test')
 const assert = require('node:assert')
@@ -63,19 +63,24 @@ function plant (files) {
   return dir
 }
 
-test('⭐ 只有同时收文本与落点的方法才进候选', () => {
+test('⭐ 收文本的方法都进候选：确定档在前，仅收文本的次级档在后', () => {
   const dir = plant({
     'engine/tts.py': SRC,
     'engine/__init__.py': '',
     'engine/utils.py': 'def add(a, b):\n    return a + b\n',
   })
   const out = scanPythonEntries(dir)
-  assert.strictEqual(out.length, 1, '只该有 synthesize 一条')
+  // synthesize 收文本 + 落点（确定档），load_later 只收文本（次级档），两条都列。
+  //   只给确定档时清单可能只剩一条，人看不到其它候选也换不了。
+  assert.strictEqual(out.length, 2, '两条收文本的方法都该在候选里')
   assert.strictEqual(out[0].module, 'engine.tts')
   assert.strictEqual(out[0].className, 'TTS')
-  assert.strictEqual(out[0].method, 'synthesize')
+  assert.strictEqual(out[0].method, 'synthesize', '确定档排在最前')
+  assert.strictEqual(out[0].tier, 'recommended')
   assert.deepStrictEqual(out[0].params.text, ['text'])
   assert.deepStrictEqual(out[0].params.out, ['output_path'])
+  assert.strictEqual(out[1].method, 'load_later', '仅收文本的排在后面')
+  assert.strictEqual(out[1].tier, 'source')
 })
 
 test('常见方法名排在前面，得分相同的时候也一样', () => {

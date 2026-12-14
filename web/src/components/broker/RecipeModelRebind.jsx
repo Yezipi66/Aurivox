@@ -1,18 +1,16 @@
-// Broker 页的「换模型」面板：两级联动选择器，第一级选角色，第二级选该角色在当前引擎下的模型位。
-// 位名与可选引擎都取自 /api/recipes-models/:role 的返回体，前端不写死引擎名与位名。
-// 边界：只改配方顶层那两个权重字段，模型文件本身的合法性与归属由服务端判定。
+// Broker 页的「换模型」面板：这台引擎的名片声明几个模型位，就画几栏。
+// 引擎身份来自配方自己记的 engine_id，位与参数名都来自名片，前端不写死引擎名与位名。
+// 每一栏的候选是这台引擎在这个位上跨全部角色的模型，加上底模（底模那一组排在最前）；
+// 参考音频不在这里选，配方的 role 就是它的身份，这个面板不改它。
+// 边界：只按位名整表替换配方的 weights，模型文件本身的合法性与归属由服务端判定。
 
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Select } from '../common/Select'
 import { api } from '../../lib/api'
 import { FsFilePicker } from '../common/Dialogs'
-import { basename } from '../../lib/pathText'
-import { TARGET_LANG_OPTIONS } from '../../lib/langOptions'
-import { usePreviewMode } from '../../lib/previewMode'
 import { useT } from '../../lib/i18n'
-import { usePersistentState } from '../../usePersistentState'
-import { BrokerApiNoteCard, BrokerApiNotePill } from '../common/Fields'
-import { modelCountsByEngine, paramsSummaryOf } from '../../lib/modelPickers.pure.js'
+import { recipeWeightFields, recipeWeightsOf } from '../../lib/recipes'
+import { slotsOf, candidatesForSlot, flattenGroups, itemLabel, modelNotesFor } from '../../lib/modelPickers.pure.js'
 
 // 权重文件的扩展名，不写死成 .ckpt / .pth（那是某台引擎的形状）。
 // 一台别的引擎的权重可能是 .safetensors / .onnx / .pt / .bin，
@@ -20,127 +18,54 @@ import { modelCountsByEngine, paramsSummaryOf } from '../../lib/modelPickers.pur
 // 而界面上没有任何一句话解释为什么。
 const WEIGHT_EXTS = ['.ckpt', '.pt', '.pth', '.bin', '.safetensors', '.onnx', '.bin']
 
-// Broker 页的「换模型」：两级联动选择器。
-// 第一级是拥有这类模型的角色（来自 /api/assets/voices-with-models），
-// 第二级是该角色在当前引擎下的模型位（来自 /api/recipes-models/:role）。
-// 每个模型位另留一条「自定义路径」的路，用文件选择器指定。
-export function RecipeModelRebind({ recipe, onSaved }) {
+// Broker 页的「换模型」：一位一栏，栏数与栏标题都由名片决定。
+// 每栏都留一条「自定义路径」的路（跨角色、项目目录之外都走它），
+// 所以一个候选都没有的位照样有栏：空栏而没有出口，用户就无路可走。
+export function RecipeModelRebind({ recipe, engine, assets, onSaved }) {
   const { t } = useT()
   const [open, setOpen] = useState(false)
-  const [voicesList, setVoicesList] = useState(null)   // [{voiceId, displayName, engines, models}]
-  const [gpt, setGpt] = useState(recipe.gpt_ckpt || '')
-  const [sovits, setSovits] = useState(recipe.sovits_pth || '')
-  // 一个共享的角色 id 驱动两个模型位下拉（一行，三个下拉）。
-  // 跨角色混搭仍可走每个模型位的「自定义路径」。
-  const [voice, setVoice] = useState(recipe.role || '')
-  // 这两个下拉渲染的是「这台引擎在这个资产上有的前两个模型位」，
-  // 位名由后端给出（slotNames），不写死成 'gpt' / 'sovits'。
-  // 变量名 gpt* / sovits* 留着是为了不碰配方那两个字段名（gpt_ckpt /
-  // sovits_pth，格式这轮不动），但它们现在只是「第 0 位 / 第 1 位」。
-  const [slotNames, setSlotNames] = useState([])
-  const [gptModels, setGptModels] = useState([])
-  const [sovitsModels, setSovitsModels] = useState([])
-  const [gptCustom, setGptCustom] = useState(false)
-  const [sovitsCustom, setSovitsCustom] = useState(false)
-  const [pickGpt, setPickGpt] = useState(false)
-  const [pickSovits, setPickSovits] = useState(false)
+  const slots = useMemo(() => slotsOf(engine), [engine])
+  const groupsBySlot = useMemo(() => {
+    const out = {}
+    for (const s of slots) out[s.name] = candidatesForSlot(assets, engine?.id, s.name)
+    return out
+  }, [slots, assets, engine])
+  // 后端对这个角色 × 这台引擎有没有话要说（放错了一层、目录名不是权重位名等等）。
+  // 整句由后端生成，前端不判断也不拼话。
+  const modelNotes = useMemo(
+    () => modelNotesFor(assets, engine?.id, recipe.role),
+    [assets, engine, recipe.role])
+
+  const [sel, setSel] = useState(() => recipeWeightsOf(recipe, slots))
+  // 用户明确要求「这一位我自己打路径」。只存这个意愿，值在不在候选里是算出来的。
+  const [custom, setCustom] = useState({})
+  // 共享的那个文件选择器此刻在给哪一位挑文件，null 表示没开。
+  const [pickSlot, setPickSlot] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [msg, setMsg] = useState(null)
-  const modelCache = useRef({})
-
-  // 这个「换模型」小面板改的是配方顶层那两个权重字段，配方格式不动，
-  // 所以它只装得下两个位。
-  // 引擎名与位名都不写死：否则一台别的引擎的资产在 Broker 里连一个模型位都列不出来，
-  // 而界面上看起来只是「这个音色没模型」，没有任何一句说「因为这里写死了引擎」。
-  // 引擎和位名都问后端要：/api/recipes-models/:role 的返回体里
-  // 已经有 engines（这个资产实际有模型的引擎，lib/assets/modelLayout.js
-  // 的 enginesInMeta 算出来的）和 models[<engineId>][<slot>]。
-  // 前端不猜引擎有哪些位，后端给什么位就渲染什么位。
-  const loadVoiceModels = async (voiceId) => {
-    if (!voiceId) return { engines: [], slots: {}, bySlot: {} }
-    if (modelCache.current[voiceId]) return modelCache.current[voiceId]
-    const r = await api(`/api/recipes-models/${encodeURIComponent(voiceId)}`)
-    // 返回体是「按引擎分组、按位分组」的三层结构。
-    const engines = (r.ok && Array.isArray(r.data && r.data.engines)) ? r.data.engines : []
-    const models = (r.ok && r.data && r.data.models) || {}
-    const m = { engines, slots: models, bySlot: {} }
-    modelCache.current[voiceId] = m
-    return m
-  }
-
-  // 这个配方现在正在用哪台引擎：配方自己没有 engine_id（配方格式这轮不动），
-  // 所以身份是从它钉的那份权重反查出来的，那份权重属于谁，就是哪台引擎。
-  // 找不到就 null，让调用方说人话，别默默退回第一台引擎（那等于把
-  // 一台引擎的权重发给另一台）。
-  const engineOfRecipe = (voiceId) => {
-    const m = modelCache.current[voiceId]
-    if (!m) return null
-    const pinned = [recipe.gpt_ckpt, recipe.sovits_pth].map(x => (x && typeof x === 'object') ? x.path : x).filter(Boolean)
-    for (const eid of m.engines) {
-      const slots = m.slots[eid] || {}
-      for (const list of Object.values(slots)) {
-        if ((list || []).some(x => x && pinned.includes(x.path))) return eid
-      }
-    }
-    return null
-  }
-
-  // 这台引擎在这个资产上到底有哪几个位，由后端给的列表决定，不猜：
-  //   位名与位数都可能不同，界面上有什么就画什么。
-  const slotNamesOf = (m, engineId) => Object.keys((m && m.slots && m.slots[engineId]) || {})
-
-  const load = async () => {
-    if (voicesList) return
-    const r = await api('/api/assets/voices-with-models')
-    setVoicesList(r.ok ? (r.data.voices || []) : [])
-    // 两个位都从配方自己的角色起步；钉住的文件不在该角色的已知模型里时，
-    // 进入自定义路径模式。
-    const m = await loadVoiceModels(recipe.role)
-    const eid = engineOfRecipe(recipe.role)
-    const slots = slotNamesOf(m, eid)
-    const slotMap = (m.slots && m.slots[eid]) || {}
-    // 配方顶层只有 gpt_ckpt / sovits_pth 两个字段（格式这轮不动），所以这里
-    // 取的是「这台引擎的前两个位」，按后端给的顺序，不按名字猜。
-    const [s0, s1] = slots
-    setSlotNames([s0, s1].filter(Boolean))
-    const list0 = (s0 && slotMap[s0]) || []
-    const list1 = (s1 && slotMap[s1]) || []
-    setGptModels(list0); setSovitsModels(list1)
-    // pinned 是 v3 的 { base, path } 还是 v2 的裸字符串，两种都吃。
-    const pinned = [recipe.gpt_ckpt, recipe.sovits_pth]
-      .map(x => (x && typeof x === 'object') ? x.path : x).filter(Boolean)
-    setGptCustom(!pinned[0] || !list0.some(x => x.path === pinned[0]))
-    setSovitsCustom(!pinned[1] || !list1.some(x => x.path === pinned[1]))
-  }
-
-  // 选定角色后刷新两个模型位的列表，各自默认落在第一条候选上
-  // （当前路径仍属于该角色时保留当前路径），并退出自定义路径模式。
-  const onVoiceChange = async (v) => {
-    setVoice(v)
-    const m = await loadVoiceModels(v)
-    const eid = engineOfRecipe(v)
-    const slots = slotNamesOf(m, eid)
-    const slotMap = (m.slots && m.slots[eid]) || {}
-    const [s0, s1] = slots
-    setSlotNames([s0, s1].filter(Boolean))
-    const list0 = (s0 && slotMap[s0]) || []
-    const list1 = (s1 && slotMap[s1]) || []
-    setGptModels(list0); setSovitsModels(list1)
-    setGptCustom(false); setSovitsCustom(false)
-    if (list0.length > 0 && !list0.some(x => x.path === gpt)) setGpt(list0[0].path)
-    if (list1.length > 0 && !list1.some(x => x.path === sovits)) setSovits(list1[0].path)
-  }
-
   // 选中的模型在项目目录之外时，服务端以 code:"external" 拒绝。
   // 这里显示醒目警告，并要求用户再明确确认一次，
   // 才带 allow_external_models:true 重发。
   const [extConfirm, setExtConfirm] = useState(null) // extConfirm 的形状：{ field } 或 null。
 
+  // 打开面板时按位读回配方钉住的权重。名片后到（引擎列表是异步取的）时要再读一次，
+  // 否则会拿着一张空选择去存，把配方钉的权重清掉。
+  // 进依赖的是位名签名而不是位表数组：引擎列表每几秒轮询一次，进程状态一变就换一批
+  // 新对象，拿数组本身当依赖会在用户改到一半时把选择重置回配方里的旧值。
+  const slotKey = slots.map(s => s.name).join('|')
+  useEffect(() => {
+    if (!open) return
+    setSel(recipeWeightsOf(recipe, slots))
+    setCustom({})
+    setPickSlot(null)
+    setError(null); setMsg(null); setExtConfirm(null)
+  }, [open, slotKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const save = async (allowExternal) => {
     setBusy(true); setError(null); setMsg(null)
     try {
-      const body = { gpt_ckpt: gpt, sovits_pth: sovits }
+      const body = recipeWeightFields(slots, sel)
       if (allowExternal) body.allow_external_models = true
       const r = await api(`/api/recipes/${encodeURIComponent(recipe.role)}/${encodeURIComponent(recipe.name)}`, {
         method: 'PUT', body,
@@ -160,72 +85,84 @@ export function RecipeModelRebind({ recipe, onSaved }) {
   }
 
   if (!open) {
-    return <button className="btn btn-sm btn-ghost" onClick={() => { setOpen(true); load() }}>{t('Change models', '更换模型')}</button>
+    return <button className="btn btn-sm btn-ghost" onClick={() => setOpen(true)}>{t('Change models', '更换模型')}</button>
   }
 
-  // 有任何模型的角色都可以挑：判据是 models 非空，不按字段名挑。
-  // 模型位名是后端按引擎给的（上方已按引擎读进 slotNames），写死成某两个固定字段，
-  // 匹配不上的引擎在这个下拉里永远是空的。
-  const modelVoices = (voicesList || []).filter(v => Object.keys(v.models || {}).length > 0)
+  // 列不出模型位的三种原因，各说一句人话并给出各自的恢复办法。
+  // 静默的空面板与「这台引擎真的没有位」在界面上长得一模一样，是最难查的一种坏法。
+  const blocked = !recipe.engine_id
+    ? t('This recipe does not record which engine it belongs to, so its model slots cannot be listed. Load it on the Generate page, pick an engine, and save it again.',
+        '这张配方没有记下它属于哪台引擎，因此列不出模型位。请在生成页载入它、选好引擎后重新保存一次。')
+    : !engine
+      ? t(`This recipe belongs to engine '${recipe.engine_id}', which is not in the installed engine list (uninstalled, or its manifest failed to parse). Its model slots cannot be listed.`,
+          `这张配方属于引擎「${recipe.engine_id}」，它不在已装引擎列表里（已卸载，或名片解析失败），因此列不出模型位。`)
+      : slots.length === 0
+        ? t("This engine's manifest declares no model slots, so there is nothing to pin.",
+            '这台引擎的名片没有声明模型位，没有可钉住的权重。')
+        : null
+
+  // 自定义路径模式：用户明确切过去，或者钉住的值不在候选清单里。
+  // 后半句是算出来的而不是存下来的：候选清单异步到达时它自己会变对。
+  const isCustom = (name) => {
+    if (custom[name]) return true
+    const v = sel[name]
+    return !!v && !flattenGroups(groupsBySlot[name] || []).some(it => it && it.path === v)
+  }
 
   return (
     <div className="rebind">
-      {/* 一行三个下拉：角色 id（共用）、模型位 0、模型位 1。
-          两个位下拉的标签不能写死成「GPT checkpoint」「SoVITS model」，
-          文件选择器的扩展名也不能写死成 .ckpt / .pth ⇒ 一台别的引擎的权重在界面上
-          连标题都不匹配。标题取后端给的真实位名（slotNames），扩展名放开。
-          每个模型位都留一条「自定义路径」的路（跨角色、项目目录之外都走它）。 */}
+      {blocked && <div className="msg msg-warn">{blocked}</div>}
+      {/* 一位一栏，栏数由名片决定：写死两栏会把第三个位静默丢掉，
+          而界面上看起来只是「这台引擎只有两个模型」。
+          候选跨全部角色加底模，所以不需要先选角色；每栏都留自定义路径这条出口。 */}
+      {!blocked && (
       <div className="rebind-row" style={{ display: 'flex', gap: 'var(--sp-8)', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <div className="field" style={{ flex: '0 1 170px', minWidth: 130 }}>
-          <label className="field-label">Voice ID</label>
-          <Select className="control" value={voice} onChange={e => onVoiceChange(e.target.value)}>
-            {!modelVoices.some(v => v.voiceId === voice) && <option value={voice}>{voice || '— select —'}</option>}
-            {modelVoices.map(v => <option key={v.voiceId} value={v.voiceId}>{v.displayName}</option>)}
-          </Select>
-        </div>
-        <div className="field" style={{ flex: '1 1 260px', minWidth: 200 }}>
-          <label className="field-label">{slotNames[0] || t('Model', '模型')}</label>
-          <Select className="control"
-            value={gptCustom ? '__custom__' : (gptModels.some(m => m.path === gpt) ? gpt : '')}
-            title={gptCustom ? gpt : ''}
-            onChange={e => { const v = e.target.value; if (v === '__custom__') { setGptCustom(true) } else { setGptCustom(false); setGpt(v) } }}>
-            {!gptCustom && !gptModels.some(m => m.path === gpt) && <option value="">— select a checkpoint —</option>}
-            {gptModels.map(m => <option key={m.path} value={m.path}>{m.name}{m.steps ? ` (${m.steps})` : ''}</option>)}
-            <option value="__custom__">— custom path… —</option>
-          </Select>
-          {gptCustom && (
-            <div style={{ display: 'flex', gap: 'var(--sp-4)', marginTop: 'var(--sp-4)' }}>
-              <input className="control" value={gpt} onChange={e => setGpt(e.target.value)}
-                placeholder="assets/<voice>/models/<engine>/<slot>/…" />
-              <button className="btn btn-sm" title={t('Browse for a model file', '浏览模型文件')} onClick={() => setPickGpt(true)}>📁</button>
+        {slots.map(s => {
+          const groups = groupsBySlot[s.name] || []
+          const value = sel[s.name] || ''
+          const inCustom = isCustom(s.name)
+          return (
+            <div className="field" style={{ flex: '1 1 260px', minWidth: 200 }} key={s.name}>
+              <label className="field-label">{s.label || s.name}</label>
+              <Select className="control"
+                value={inCustom ? '__custom__' : value}
+                title={inCustom ? value : ''}
+                onChange={e => {
+                  const v = e.target.value
+                  if (v === '__custom__') { setCustom(c => ({ ...c, [s.name]: true })); return }
+                  setCustom(c => ({ ...c, [s.name]: false }))
+                  setSel(prev => ({ ...prev, [s.name]: v }))
+                }}>
+                <option value="">{t('(not pinned)', '这一位不指定')}</option>
+                {groups.map(g => (
+                  <optgroup key={g.voiceId} label={g.displayName}>
+                    {g.items.map(c => (
+                      <option key={c.path} value={c.path}>{itemLabel(c)}</option>
+                    ))}
+                  </optgroup>
+                ))}
+                <option value="__custom__">{t('— custom path… —', '— 自定义路径… —')}</option>
+              </Select>
+              {inCustom && (
+                <div style={{ display: 'flex', gap: 'var(--sp-4)', marginTop: 'var(--sp-4)' }}>
+                  <input className="control" value={value}
+                    onChange={e => setSel(prev => ({ ...prev, [s.name]: e.target.value }))}
+                    placeholder="assets/<voice>/models/<engine>/<slot>/…" />
+                  <button className="btn btn-sm" title={t('Browse for a model file', '浏览模型文件')}
+                    onClick={() => setPickSlot(s.name)}>📁</button>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-        {/* 只有一位的引擎不画第二格。
-            画一个标题写着「模型」、候选永远为空的下拉，比不画更糟：用户会以为
-            「这个音色真的没有第二个模型」，而真相是「这台引擎只有一个位」。
-            判据跟方法下拉一样：名片与后端没给的，界面不许替它编一个。 */}
-        {slotNames.length > 1 && (
-        <div className="field" style={{ flex: '1 1 260px', minWidth: 200 }}>
-          <label className="field-label">{slotNames[1]}</label>
-          <Select className="control"
-            value={sovitsCustom ? '__custom__' : (sovitsModels.some(m => m.path === sovits) ? sovits : '')}
-            title={sovitsCustom ? sovits : ''}
-            onChange={e => { const v = e.target.value; if (v === '__custom__') { setSovitsCustom(true) } else { setSovitsCustom(false); setSovits(v) } }}>
-            {!sovitsCustom && !sovitsModels.some(m => m.path === sovits) && <option value="">— select a model —</option>}
-            {sovitsModels.map(m => <option key={m.path} value={m.path}>{m.name}{m.version ? ` [${m.version}]` : ''}</option>)}
-            <option value="__custom__">— custom path… —</option>
-          </Select>
-          {sovitsCustom && (
-            <div style={{ display: 'flex', gap: 'var(--sp-4)', marginTop: 'var(--sp-4)' }}>
-              <input className="control" value={sovits} onChange={e => setSovits(e.target.value)}
-                placeholder="assets/<voice>/models/<engine>/<slot>/…" />
-              <button className="btn btn-sm" title={t('Browse for a model file', '浏览模型文件')} onClick={() => setPickSovits(true)}>📁</button>
-            </div>
-          )}
-        </div>
-        )}
+          )
+        })}
       </div>
+      )}
+      {modelNotes.map((n, i) => (
+        <div className="field-hint" key={`${n.engine}-${n.code}-${i}`}
+             style={{ marginTop: 'var(--sp-4)', color: 'var(--warning)' }}>
+          {n.text}
+        </div>
+      ))}
       {error && <div className="msg msg-error">{error}</div>}
       {msg && <div className="msg msg-success">{msg}</div>}
       {extConfirm && (
@@ -255,13 +192,12 @@ export function RecipeModelRebind({ recipe, onSaved }) {
         <>ⓘ Saving rebinds this recipe's model. Every future API call to voice "{recipe.id}" on this endpoint will use the new checkpoint/model; requests already in flight are unaffected.</>,
         <>ⓘ 保存后将重新绑定该 recipe 的模型。此后对该 endpoint 上音色 “{recipe.id}” 的每次 API 调用都会使用新的 checkpoint/模型；已在处理中的请求不受影响。</>)}</p>
       <div style={{ display: 'flex', gap: 'var(--sp-8)' }}>
-        <button className="btn btn-sm btn-primary" disabled={busy || !!extConfirm} onClick={() => save(false)}>{busy ? t('Saving…', '保存中…') : t('Save models', '保存模型')}</button>
+        <button className="btn btn-sm btn-primary" disabled={busy || !!extConfirm || !!blocked} onClick={() => save(false)}>{busy ? t('Saving…', '保存中…') : t('Save models', '保存模型')}</button>
         <button className="btn btn-sm" disabled={busy} onClick={() => setOpen(false)}>{t('Close', '关闭')}</button>
       </div>
-      <FsFilePicker open={pickGpt} exts={WEIGHT_EXTS} title={t('Select a model file', '选择模型文件')}
-        onPick={(p) => setGpt(p)} onClose={() => setPickGpt(false)} />
-      <FsFilePicker open={pickSovits} exts={WEIGHT_EXTS} title={t('Select a model file', '选择模型文件')}
-        onPick={(p) => setSovits(p)} onClose={() => setPickSovits(false)} />
+      <FsFilePicker open={pickSlot !== null} exts={WEIGHT_EXTS} title={t('Select a model file', '选择模型文件')}
+        onPick={(p) => { if (pickSlot !== null) setSel(prev => ({ ...prev, [pickSlot]: p })) }}
+        onClose={() => setPickSlot(null)} />
     </div>
   )
 }

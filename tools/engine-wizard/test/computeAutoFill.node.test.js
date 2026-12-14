@@ -64,6 +64,7 @@ function loadComputeAutoFill () {
 const scan = loadComputeAutoFill()
 const computeCliFill = scan && scan.computeCliFill
 const withPythonEntryFromScan = scan && scan.withPythonEntryFromScan
+const pythonEntryForAnalysis = scan && scan.pythonEntryForAnalysis
 const withPythonWeightsFromScan = scan && scan.withPythonWeightsFromScan
 const computePythonFill = scan && scan.computePythonFill
 
@@ -992,51 +993,40 @@ const PY_ENTRIES = [
     params: { text: ['tts_text'], ref: ['prompt_wav'], out: [] } },
 ]
 
-test('python 形态且入口三格全空：从候选里挑一条写进名片', () => {
+test('python 入口三格全空：扫描绝不自动写入候选', () => {
   const call = { kind: 'python', bind: { text: 'tts_text' } }
-  const out = withPythonEntryFromScan(call, PY_ENTRIES)
-  assert.strictEqual(out.method, 'infer_sft', '没绑参考音频时取评分最高的第一条')
-  assert.strictEqual(out.module, 'pkg.cli')
-  assert.strictEqual(out.class, 'Engine')
-  assert.strictEqual(call.module, undefined, '原对象被动了')
+  const out = withPythonEntryFromScan(call, PY_ENTRIES, PY_ENTRIES[1])
+  assert.strictEqual(out, call, '扫描只负责给候选，不替人选：原对象也不动')
+  assert.strictEqual(out.module, undefined)
+  assert.strictEqual(out.class, undefined)
+  assert.strictEqual(out.method, undefined)
 })
 
-test('名片绑了参考音频：优先有参考音频参数的方法', () => {
-  const call = { kind: 'python', bind: { text: 'tts_text', ref_audio: 'prompt_wav' } }
-  const out = withPythonEntryFromScan(call, PY_ENTRIES)
-  assert.strictEqual(out.method, 'infer_zero_shot', '只有它收参考音频')
+test('分析用入口：人已经选了就认人的，没选才用扫描器反射的那一条', () => {
+  const suggested = { module: 'pkg.cli', className: 'Engine', method: 'infer_zero_shot' }
+  // 分析参数表用哪条与名片里写哪条是两件事，不能混成一个结论。
+  assert.strictEqual(pythonEntryForAnalysis({ kind: 'python' }, PY_ENTRIES, suggested).method,
+    'infer_zero_shot')
+  const chosen = { kind: 'python', module: 'pkg.cli', class: 'Engine', method: 'infer_sft' }
+  assert.strictEqual(pythonEntryForAnalysis(chosen, PY_ENTRIES, suggested).method, 'infer_sft')
+  assert.strictEqual(pythonEntryForAnalysis(chosen, [], suggested), null, '没有候选就没有分析入口')
 })
 
-test('绑了参考文本：优先收参考文本的方法', () => {
-  // zero_shot 与 cross_lingual 都收文本、都收参考音频，差别只在收不收参考文本。
-  //   名片绑了 ref_text 却不按这一条挑，会挑到 cross_lingual（不接受参考文本）。
-  const entries = [
-    { module: 'm', className: 'C', method: 'inference_cross_lingual',
-      params: { text: ['tts_text'], ref: ['prompt_wav'], out: [], model: [] },
-      names: ['tts_text', 'prompt_wav', 'stream', 'speed'] },
-    { module: 'm', className: 'C', method: 'inference_zero_shot',
-      params: { text: ['tts_text'], ref: ['prompt_wav'], out: [], model: [] },
-      names: ['tts_text', 'prompt_text', 'prompt_wav', 'stream'] },
-  ]
-  const call = { kind: 'python', bind: { text: 'tts_text', ref_audio: 'prompt_wav', ref_text: 'prompt_text' } }
-  assert.strictEqual(withPythonEntryFromScan(call, entries).method, 'inference_zero_shot')
-})
-
-test('选中的方法逐块产出：返回方式设成 generator，输出槽位摘掉', () => {
+test('扫描给出的生成方法只影响分析：不写入口、不改返回方式', () => {
   const entries = [
     { module: 'm', className: 'C', method: 'infer',
-      params: { text: ['tts_text'], ref: ['prompt_wav'], out: [], model: [] },
-      names: ['tts_text', 'prompt_wav'], generator: true },
+      params: { text: ['tts_text'], ref: [], out: [], model: [] },
+      names: ['tts_text'], generator: true },
   ]
   const call = {
     kind: 'python',
-    bind: { text: 'tts_text', ref_audio: 'prompt_wav', output_path: 'output_dir' },
+    bind: { text: 'tts_text', output_path: 'output_dir' },
     returns: 'dir',
   }
-  const out = withPythonEntryFromScan(call, entries)
-  assert.strictEqual(out.returns, 'generator', 'yield 方法只能按 generator 收')
-  assert.strictEqual(out.bind.output_path, undefined,
-    '方法不接受输出路径：留着会变成非法关键字参数')
+  const out = withPythonEntryFromScan(call, entries, entries[0])
+  assert.strictEqual(out, call, '候选没被确认前，名片一个字都不改')
+  assert.strictEqual(out.returns, 'dir')
+  assert.strictEqual(out.bind.output_path, 'output_dir')
 })
 
 test('方法不是生成器：返回方式与输出槽位都不动', () => {
@@ -1051,7 +1041,7 @@ test('方法不是生成器：返回方式与输出槽位都不动', () => {
   assert.strictEqual(out.bind.output_path, 'output')
 })
 
-test('只写了模块名：按这个模块从候选里把类和方法补齐', () => {
+test('只写了模块名：扫描也不补类和方法，入口三格必须一起选', () => {
   const entries = [
     { module: 'other.pkg', className: 'X', method: 'run',
       params: { text: ['text'], ref: [], out: [], model: [] }, names: ['text'] },
@@ -1063,10 +1053,11 @@ test('只写了模块名：按这个模块从候选里把类和方法补齐', ()
     kind: 'python', module: 'pkg.cli',
     bind: { text: 'tts_text', ref_audio: 'prompt_wav', ref_text: 'prompt_text' },
   }
-  const out = withPythonEntryFromScan(call, entries)
-  assert.strictEqual(out.module, 'pkg.cli', '模块名是使用者写的，不许换')
-  assert.strictEqual(out.class, 'Engine', '缺的类名要补上')
-  assert.strictEqual(out.method, 'infer_zero_shot', '缺的方法名要补上')
+  const out = withPythonEntryFromScan(call, entries, entries[1])
+  assert.strictEqual(out.class, undefined, '候选不能替使用者补齐类名')
+  assert.strictEqual(out.method, undefined, '候选不能替使用者补齐方法名')
+  assert.strictEqual(pythonEntryForAnalysis(call, entries, entries[1]).method,
+    'infer_zero_shot', '分析参数时仍按模块名收窄候选')
 })
 
 test('已经写过入口：一个字都不改', () => {
@@ -1154,9 +1145,10 @@ test('python 填入：绑定名是方法参数名，不写命令行开关', () =
 })
 
 test('python 填入：逐块产出的方法把返回方式定成 generator，并摘掉输出槽位', () => {
+  const gen = FILL_ENTRIES.find((e) => e.generator)
   const out = computePythonFill(FILL_PARAMS,
     { kind: 'python', bind: { text: 'tts_text', output_path: 'output_dir' } },
-    FILL_ENTRIES, null, [])
+    FILL_ENTRIES, gen, [])
   assert.strictEqual(out.call.returns, 'generator')
   assert.strictEqual(out.call.bind.output_path, undefined,
     '方法不接受输出路径：留着会变成非法关键字参数')
