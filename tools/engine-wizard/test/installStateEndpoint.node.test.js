@@ -230,8 +230,8 @@ test('reset-progress 拒绝非法 id（路径穿越 / 保留字）', async () =>
 
 test('reset-progress 带 removeVenv ⇒ 清记录并留重建标记，源码保留', async () => {
   // 删除不在这里做：平台的批量删除按文件数拦，一个 venv 上万文件必然被拦，
-  //   点了没反应比「下一次安装再清」更糟。裁决是写重建标记，由 uv venv --clear 在
-  //   下一次安装时清空。这条用例钉的是这个裁决，不是旧版「立刻删 .venv」的写法。
+  //   点了没反应比「下一次安装再清」更糟。这里写重建标记，由 uv venv --clear 在
+  //   下一次安装时清空。这条用例钉的是这一行为，不是旧版「立刻删 .venv」的写法。
   const root = mkdtempRoot()
   try {
     const d = path.join(root, 'engines', 'e1')

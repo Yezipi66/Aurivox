@@ -53,12 +53,12 @@ function slotCodes (text) {
   return [...m[1].matchAll(/(\w+):\s*\{/g)].map((k) => k[1])
 }
 
-test('必填区恰好 5 格：三个槽位 + 引擎目录 + 启动脚本（参考文本不在本区）', () => {
+test('必填区恰好 5 格：三个槽位 + 引擎目录 + 启动脚本（参考文本与音素串不在本区）', () => {
   const live = stripComments(src)
-  assert.deepStrictEqual(slotCodes(live), ['text', 'ref_audio', 'ref_text', 'output_path'],
-    '标签表要覆盖平台的四个槽位（fallback 清单逐字等于 BIND_SLOTS）')
-  assert.ok(/\.filter\(\(key\) => key !== 'ref_text'\)/.test(live),
-    '参考文本的声明已挪到可选能力区，必填区渲染时滤掉')
+  assert.deepStrictEqual(slotCodes(live), ['text', 'phonemes', 'ref_audio', 'ref_text', 'output_path'],
+    '标签表要覆盖平台的五个槽位（fallback 清单逐字等于 BIND_SLOTS）')
+  assert.ok(/key !== 'ref_text' && key !== 'phonemes'/.test(live),
+    '参考文本与音素串都是可选槽位，必填区渲染时要滤掉')
   assert.deepStrictEqual(badgeCodes(live).sort(), ['runtime.entry', 'runtime.python'])
 })
 
