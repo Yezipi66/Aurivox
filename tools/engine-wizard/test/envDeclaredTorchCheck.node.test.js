@@ -159,7 +159,10 @@ test('torchcodec 探测与安装步的 uv 前缀必须是完整解析前缀（py
   assert.deepStrictEqual(codecRun.argv.slice(at, at + 2), ['pip', 'install'])
   const pAt = codecRun.argv.indexOf('-p')
   assert.ok(pAt > at, `torchcodec 步缺少目标解释器：${codecRun.argv.join(' ')}`)
-  assert.match(codecRun.argv[pAt + 1], /engines[\\/]codecprefix[\\/]\.venv[\\/]Scripts[\\/]python\.exe$/)
+  // 落点按相对 .venv 的路径判：Windows 是 Scripts\python.exe，POSIX 是 bin/python。
+  const pyRel = path.relative(path.join(root, 'engines', 'codecprefix', '.venv'), codecRun.argv[pAt + 1])
+  assert.match(pyRel, /^(?:Scripts[\\/]python\.exe|bin[\\/]python)$/,
+    `目标解释器必须落在该引擎自己的 .venv 里：${codecRun.argv[pAt + 1]}`)
   assert.strictEqual(codecRun.argv[pAt + 2], 'torchcodec')
 })
 
@@ -202,7 +205,9 @@ test('装上的 torchaudio 是 2.9：照常补装，并带上目标解释器', a
   assert.ok(codec, '2.9 起解码走 torchcodec，这一步必须执行')
   const pAt = codec.argv.indexOf('-p')
   assert.ok(pAt > 0, `补装必须指定目标解释器：${codec.argv.join(' ')}`)
-  assert.match(codec.argv[pAt + 1], /engines[\\/]newta[\\/]\.venv[\\/]Scripts[\\/]python\.exe$/)
+  const pyRel = path.relative(path.join(root, 'engines', 'newta', '.venv'), codec.argv[pAt + 1])
+  assert.match(pyRel, /^(?:Scripts[\\/]python\.exe|bin[\\/]python)$/,
+    `目标解释器必须落在该引擎自己的 .venv 里：${codec.argv[pAt + 1]}`)
 })
 
 test('包装上了但 import 失败：结论是「加载失败」，不许再叫使用者补装', async () => {
