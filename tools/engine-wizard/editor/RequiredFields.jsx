@@ -70,7 +70,7 @@ export default function RequiredFields ({ manifest, onChange, autofill, bindSlot
   //   填了就会被拒的格子。
   const argvSlots = new Set()
   for (const word of (Array.isArray(call.argv) ? call.argv : [])) {
-    for (const m of String(word).matchAll(/\{(text|ref_audio|ref_text|output_path)\}/g)) {
+    for (const m of String(word).matchAll(/\{(text|phonemes|ref_audio|ref_text|output_path)\}/g)) {
       argvSlots.add(m[1])
     }
   }
@@ -178,6 +178,7 @@ export default function RequiredFields ({ manifest, onChange, autofill, bindSlot
   // 槽位清单来自 /wizard/spec 的 bindSlots（平台 hostProfile.js 的 BIND_SLOTS 原样），不手抄。
   const SLOT_LABELS = {
     text: { labelEn: 'Text to synthesize', labelZh: '合成文本' },
+    phonemes: { labelEn: 'Phonemes', labelZh: '音素串', optional: true },
     ref_audio: { labelEn: 'Reference audio', labelZh: '参考音频' },
     ref_text: { labelEn: 'Reference text', labelZh: '参考文本', optional: true },
     output_path: { labelEn: 'Output', labelZh: '输出' },

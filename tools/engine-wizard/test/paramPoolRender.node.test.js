@@ -57,6 +57,8 @@ const EngineScanZone = loadJsx('EngineScanZone.jsx', {
   'web/src/lib/i18n': i18n,
   './ParamPool': () => React.createElement('div', { 'data-stub': 'pool' }),
   './groupLabel': loadEsm(path.join(EDITOR_DIR, 'groupLabel.js')),
+  // 这一格由排除参数那一栏负责，本用例只测参数池的渲染，交互另有用例守。
+  './ExcludedParams': () => React.createElement('div', { 'data-stub': 'excluded' }),
 }).default
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {

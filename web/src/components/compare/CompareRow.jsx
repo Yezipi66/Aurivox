@@ -657,7 +657,7 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
             <a href={`${API_BASE}${row.result.audio_url}`} download style={{ color: 'var(--accent)', fontSize: 'var(--fs-12)' }}>Download</a>
             {row.result.segments && <span style={{ fontSize: 'var(--fs-11)', color: 'var(--muted)' }}>{row.result.segments.length} segments</span>}
           </div>
-          {carriedNote && <div className="msg msg-warn" style={{ marginTop: 6 }}>{carriedNote}</div>}
+          {carriedNote && <div className="msg msg-warn" style={{ marginTop: 'var(--sp-6)' }}>{carriedNote}</div>}
         </div>
       )}
 

@@ -159,7 +159,7 @@ export function RecipeModelRebind({ recipe, engine, assets, onSaved }) {
       )}
       {modelNotes.map((n, i) => (
         <div className="field-hint" key={`${n.engine}-${n.code}-${i}`}
-             style={{ marginTop: 4, color: 'var(--warning, #ffb74d)' }}>
+             style={{ marginTop: 'var(--sp-4)', color: 'var(--warning)' }}>
           {n.text}
         </div>
       ))}

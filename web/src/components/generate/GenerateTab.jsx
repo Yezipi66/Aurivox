@@ -825,7 +825,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                     不在表里，而值域只有引擎自己知道。这里不校验、不翻译，值原样发出去；
                     打了名片没声明的取值，就在下面那一行说出来，不让它静默地进请求体。 */}
                 {hasLanguageBar(engine) && (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-6)' }}>
                     Target language:
                     <input type="text" className="control" list={LANG_BAR_LIST_ID}
                       style={LANG_BAR_INPUT_STYLE}
@@ -847,13 +847,13 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
               {/* 「不指定」和 Auto 挨着放，差别只有一句话：一个不发那个键，一个发一个值。
                   不把这句写在格子下面，两档就会被读成两种相近的自动判定。 */}
               {textLang === NO_SET_LANG && (
-                <div className="field-hint" style={{ color: 'var(--muted)', marginTop: 4 }}>
+                <div className="field-hint" style={{ color: 'var(--muted)', marginTop: 'var(--sp-4)' }}>
                   {t('No Set: the target-language key is not sent to the engine at all this time. Auto is different: it sends that key with the value the engine itself uses for auto-detection.',
                      '不指定：这一次不把语种那个键发给引擎。Auto 是另一件事：它把那个键发出去，值是这台引擎自己拿来判定语种的那一个。')}
                 </div>
               )}
               {langBarNote && (
-                <div className="field-hint" style={{ color: 'var(--muted)', marginTop: 4 }}>
+                <div className="field-hint" style={{ color: 'var(--muted)', marginTop: 'var(--sp-4)' }}>
                   {langBarNote === 'custom'
                     ? t(`"${textLang}" is not one of the values this engine declares. It goes to the engine exactly as typed.`,
                         `「${textLang}」不在这台引擎声明的取值范围里：按打进去的样子发给引擎，认不认由引擎决定。`)
@@ -875,7 +875,7 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                     没落点也画一个下拉，选完发出去就没了、声音照旧，那是这一格里最贵的一种错。
                     只声明一种时也画出来：它说的是「这台引擎就收这一种」，用户不用猜。 */}
                 {hasPronBar(engine) && (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-6)' }}>
                     {t('Reading delivery', '读音投递')}:
                     <Select
                       className="control" style={{ height: 22, fontSize: 'var(--fs-11)', padding: '0 4px', width: 'auto', minWidth: 0 }}

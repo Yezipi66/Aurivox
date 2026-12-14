@@ -232,7 +232,7 @@ function PronPanel({ text, setText, lang, overrides, setOverrides, layout, muted
   // 与没改一样查不出来。这一格里最贵的不是少一个控件，是多一个不报错的控件。
   if (noLanding) {
     return (
-      <div className="field-hint" style={{ margin: '8px 0', border: '1px solid var(--border)', borderRadius: 8, padding: 10 }}>
+      <div className="field-hint" style={{ margin: '8px 0', border: '1px solid var(--border)', borderRadius: 8, padding: 'var(--sp-10)' }}>
         {t(
           "This engine's manifest declares no pron section, so it has no reading landing point. Anything typed here would be sent somewhere the engine never reads. Declare pron.modes in engines/<id>/manifest.json to open this panel.",
           '这台引擎的名片没声明 pron 段，也就是没有读音落点：在这里填的读音会发到一个引擎读不到的地方。要在 engines/<id>/manifest.json 里声明 pron.modes，这一格才会开。'
