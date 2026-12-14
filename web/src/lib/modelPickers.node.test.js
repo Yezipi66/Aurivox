@@ -15,7 +15,7 @@ import {
   enginesInMeta, modelsFromMeta, countModelsInMeta, modelCountsByEngine,
   weightsToSend, weightsFromParams, anySlotSwitchable, slotsNeedingRelaunch,
   launchWeightsToSend, describeGeneration,
-  paramsSummaryOf } from './modelPickers.pure.js'
+  paramsSummaryOf, compareModelLabel } from './modelPickers.pure.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -524,4 +524,26 @@ test('值为 undefined 的键不算一条', () => {
   const r = paramsSummaryOf({ a: 1, b: undefined }, null)
   assert.equal(r.count, 1)
   assert.equal(r.short, 'a 1')
+})
+
+// 表头摘要按名片的位长说，不写死两个位。三台引擎的第三位必须出现在这里。
+test('⭐ 摘要按位逐个拼：三位的引擎第三位也在，预置组合仍用它的 label', () => {
+  const models = [
+    { voiceId: 'V1', voiceName: 'Alice', label: 'Preset A', weights: { a: 'a.ckpt', b: 'b.ckpt', c: 'c.ckpt' }, slotMeta: {} },
+    { voiceId: 'V2', voiceName: 'Bob', weights: { a: 'a2.ckpt' }, slotMeta: { a: { name: 'A2' } } },
+    { voiceId: 'V3', voiceName: 'Carol', weights: { b: 'b3.ckpt' }, slotMeta: { b: { name: 'B3', version: 'v2' } } },
+    { voiceId: 'V4', voiceName: 'Dave', weights: { c: 'c4.ckpt' }, slotMeta: { c: { name: 'C4', steps: 8 } } },
+  ]
+  const slots = ['a', 'b', 'c']
+  // 同一角色的三种位都齐 ⇒ 报预置组合的名字。
+  assert.equal(compareModelLabel(slots, { a: 'a.ckpt', b: 'b.ckpt', c: 'c.ckpt' }, models, 'V1'), 'Preset A')
+  // 跨角色混搭：三位都在摘要里，各自带上自己的注记。
+  const label = compareModelLabel(slots, { a: 'a2.ckpt', b: 'b3.ckpt', c: 'c4.ckpt' }, models, 'V2')
+  assert.ok(label.includes('Bob / A2'), label)
+  assert.ok(label.includes('Carol / B3 [v2]'), label)
+  assert.ok(label.includes('Dave / C4 (8)'), label)
+  // 某一位没有候选 ⇒ 那一位不出现，不编名字。
+  const two = compareModelLabel(['a', 'b'], { a: 'a2.ckpt', b: '(none)' }, models, 'V2')
+  assert.equal(two, 'Bob / A2')
+  assert.equal(compareModelLabel(slots, {}, models, 'V2'), null)
 })

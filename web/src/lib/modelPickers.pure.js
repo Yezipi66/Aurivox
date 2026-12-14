@@ -274,3 +274,29 @@ export function paramsSummaryOf(params, engine, limit = 3) {
     unknown,
   }
 }
+
+// 对比页表头的模型摘要：按名片的位长逐个说，而不是只说前两个位。
+//   availableModels 的每一项是 { voiceId, voiceName, weights, slotMeta, label }（由
+//   availableModels 那一路按位收集而来）。同一角色内全是预置组合时直接报它的 label；
+//   跨角色混搭时逐位拼「角色 / 这一位的权重名」，任何位数都对。
+//   没有候选的位不出现：空着就空着，不编一个名字出来。
+export function compareModelLabel(slots, weights, models, voiceId) {
+  const names = Array.isArray(slots) ? slots.filter(Boolean) : []
+  const chosen = (m) => names.length > 0 && names.every((s) => (m.weights || {})[s] === (weights || {})[s])
+  const exact = (models || []).find((m) => m && m.voiceId === voiceId && chosen(m))
+  if (exact && exact.label) return exact.label
+  const parts = []
+  for (const s of names) {
+    const path = (weights || {})[s]
+    // 空路径不是「找 undefined 的候选」：那会把没声明这一位的资产误认成候选，
+    //   报出一个 undefined 的名字。这一位没选就是没选，摘要里不出现。
+    if (!path) continue
+    // 这一位的候选只按这一位的路径找：跨角色混搭时没有哪一条资产同时装着三位。
+    const m = (models || []).find((x) => x && (x.weights || {})[s] === path)
+    if (!m) continue
+    const meta = (m.slotMeta || {})[s] || {}
+    const detail = meta.steps ? ` (${meta.steps})` : (meta.version ? ` [${meta.version}]` : '')
+    parts.push(`${m.voiceName || m.voiceId} / ${meta.name || path}${detail}`)
+  }
+  return parts.length ? parts.join('  ×  ') : null
+}

@@ -14,6 +14,7 @@ import { langLabel, normalizeLangFamily } from '../../lib/langOptions'
 import { fieldsForTier, isFieldVisible, initialParamValues, coerceParamValue, paramsToSend, carriedOverSummary, TIERS } from '../../lib/engines'
 import { ParamField } from '../common/ParamField'
 import { CMP_LANG_OPTIONS, BASE_VOICE_ID } from './compareConstants'
+import { compareModelLabel } from '../../lib/modelPickers.pure.js'
 
 // engineId 供行内读音校对调用 /pron/preview：该接口的 engine_id 必传，漏传时该行的读音预览不产生任何提示。
 function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux, onRemoveAux, onGenerate, onRemove, onSaveRecipe, recipes, onLoadRecipe, availableModels, rowModel, onModelChange, defaultParams, selectedVoice, voices, voiceLang, defaultTextLang, masterEngineBatch, engineId, engine }) {
@@ -36,15 +37,12 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
   //   固定字段。界面当前画前两个位（第三位及以后留给后续这一页的模型区泛化），
   //   但数据层对任意位数都成立。
   const cmpSlots = (engine?.weight_slots || []).map(s => s && s.name).filter(Boolean)
-  const slotA = cmpSlots[0] || null
-  const slotB = cmpSlots[1] || null
+  const slotB = cmpSlots[1] || null  // 音色位：参考音频、切片归属与语种跟随它
   const wOf = (name) => (name && (rowModel.weights || {})[name]) || ''
   const setSlot = (name, path) => {
     if (!name) return rowModel
     return { ...rowModel, weights: { ...(rowModel.weights || {}), [name]: path } }
   }
-  const gptPath = wOf(slotA)
-  const sovPath = wOf(slotB)
   // 某一位的权重归属哪个角色（空 = 主角色自己）。
   const slotVoiceOf = (name) => (name && (rowModel.slotVoice || {})[name]) || ''
   // 这一行用哪个音色。参考音频、切片与语种都跟随第二个位（音色位），所以混搭 A 的
@@ -175,14 +173,8 @@ function CompareRow({ row, index, allAudioFiles, voiceFiles, onUpdate, onAddAux,
   const cmpRefName = row.refAudio ? basename(row.refAudio) : null
   // 同一资产内的组合直接用预置标签；跨资产混搭时分别取前两位各自的资产与权重名拼出标签，
   //   表头因此读作「A / gpt.ckpt  ×  B / sovits.pth」。
-  const _gptEntry = availableModels.find(m => (m.weights || {})[slotA] === gptPath)
-  const _sovEntry = availableModels.find(m => (m.weights || {})[slotB] === sovPath)
-  const slotMetaOf = (m, slot) => (m && (m.slotMeta || {})[slot]) || {}
-  const cmpModelLabel = (availableModels.find(m => m.voiceId === rowModel.voiceId && (m.weights || {})[slotA] === gptPath && (m.weights || {})[slotB] === sovPath) || {}).label
-    || ([
-        _gptEntry ? `${_gptEntry.voiceName} / ${slotMetaOf(_gptEntry, slotA).name || gptPath}${slotMetaOf(_gptEntry, slotA).steps ? ` (${slotMetaOf(_gptEntry, slotA).steps})` : ''}` : null,
-        _sovEntry ? `${_sovEntry.voiceName} / ${slotMetaOf(_sovEntry, slotB).name || sovPath}${slotMetaOf(_sovEntry, slotB).version ? ` [${slotMetaOf(_sovEntry, slotB).version}]` : ''}` : null,
-       ].filter(Boolean).join('  ×  ') || null)
+  // 摘要按名片的位长逐个说：三台引擎的第三位也要出现在这里，不再写死前两位。
+  const cmpModelLabel = compareModelLabel(cmpSlots, rowModel.weights, availableModels, rowModel.voiceId)
   // 参考音频来自哪个角色：从 row.refAudio 的 assets/<voiceId>/ 路径推出，本音色与跨音色都适用。自备上传不在 assets/ 下，标为 Custom；没有参考时回落到模型音色。
   const _refAssetVid = (() => {
     const s = String(row.refAudio || '').replace(/\\/g, '/')
