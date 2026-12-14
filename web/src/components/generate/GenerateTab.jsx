@@ -146,6 +146,10 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
   // 而不是 broker 逐段顺序合成。产出单个音频（没有分段文件）。默认关闭，
   // 保持现有的分段输出。
   const [engineBatch, setEngineBatch] = useState(false)
+  // 整段音素：只有名片声明了 call.bind.phonemes 的引擎才收这一格（engine.phoneme_input）。
+  //   它与逐字校对是两条路：逐字校对改的是文本里的某几个字，这里给的是整段读音串，
+  //   这一趟平台不发文本，引擎也不再走它自己的 G2P。
+  const [phonemes, setPhonemes] = useState('')
 
   useEffect(() => { api('/api/recipes').then(r => { if (r.ok) setRecipes(r.data?.recipes || []) }).catch(() => {}) }, [])
 
@@ -557,6 +561,8 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
       ...phasedEngineParams.call,
       seed,
       engine_batch: engineBatch,
+      // 空串不发：没声明音素入口的引擎不该收到一个空键。
+      phonemes: phonemes.trim() || undefined,
       media_type: mediaType,
       // 选中的模型：用哪个参数名发，是这台引擎的名片说的。
       // 名片没说的位一个字节都不发，那台引擎运行中换不了权重，
@@ -791,6 +797,22 @@ function GenerateTab({ engine, voices, selectedVoice, setSelectedVoice, onEditVo
                 className="control" rows={5} placeholder={t('Enter text to synthesize...', '输入要合成的文本…')}
                 value={text} onChange={e => { setText(e.target.value); }}
               />
+              {/* 整段音素那一格只给声明了落点的引擎画：对别的引擎画出来，填了也发不出去。
+                  有音素串时上面的文本可以留空，后端与宿主两处都已放行。 */}
+              {engine?.phoneme_input && (
+                <div className="field">
+                  <label className="field-label">{t('Phonemes', '音素串')}</label>
+                  <textarea
+                    className="control" rows={3}
+                    placeholder={t('Full phoneme string; the text above may be left empty', '整段音素串；上面的文本可以留空')}
+                    value={phonemes} onChange={e => setPhonemes(e.target.value)}
+                  />
+                  <div className="field-hint">
+                    {t('Sent as-is to the engine. No grapheme-to-phoneme conversion is applied; do not combine with per-word reading overrides.',
+                       '原样交给引擎，不做文字到音素的转换；不要与逐字读音覆盖同时使用。')}
+                  </div>
+                </div>
+              )}
               <div style={{ fontSize: 'var(--fs-11)', color: 'var(--muted)', marginTop: 'var(--sp-4)', display: 'flex', gap: 'var(--sp-12)', flexWrap: 'wrap' }}>
                 <span>Characters: <span style={{ color: 'var(--text)' }}>{text.length}</span></span>
                 {splitEnabled && (
