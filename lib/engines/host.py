@@ -904,12 +904,18 @@ class Engine(object):
         return out
 
     # -- 合成 ---------------------------------------------------------------
+    def can_stream(self):
+        """只有 python 形态、返回生成器的引擎能按块吐音频。"""
+        return self.kind == "python" and self.call.get("returns", "file") == "generator"
+
     def synthesize(self, text, ref_audio_path, call_params, seed=None, method_cfg=None,
-                   ref_text=None, phonemes=None):
+                   ref_text=None, phonemes=None, stream_sink=None):
         """返回 (wav_bytes, meta)。ref_text 是参考音频里念的那句话，没给就是 None。
 
         phonemes 非空时这一趟走「整段音素」：调用方已经给出读音串，平台不再把文本
         交给上游的 G2P（那一步正是要绕开的）。往哪个槽位送由名片 call.bind.phonemes 说。
+        stream_sink 非空且引擎能流式时，生成器逐块交给 sink(pcm_bytes, rate)，
+        返回值里的 data 为空，meta 记总字节与采样率。
         """
         if self.kind == "cli":
             # cli 形态不接 call.methods：命令行只有一个入口，「切方法」要
@@ -917,7 +923,8 @@ class Engine(object):
             return self._synthesize_cli(text, ref_audio_path, call_params, seed,
                                         ref_text=ref_text, phonemes=phonemes)
         return self._synthesize_python(text, ref_audio_path, call_params, seed,
-                                       method_cfg, ref_text=ref_text, phonemes=phonemes)
+                                       method_cfg, ref_text=ref_text, phonemes=phonemes,
+                                       stream_sink=stream_sink)
 
     def _synthesize_cli(self, text, ref_audio_path, call_params, seed=None, ref_text=None,
                         phonemes=None):
@@ -1055,7 +1062,7 @@ class Engine(object):
                 shutil.rmtree(out_dir, ignore_errors=True)
 
     def _synthesize_python(self, text, ref_audio_path, call_params, seed=None, method_cfg=None,
-                           ref_text=None, phonemes=None):
+                           ref_text=None, phonemes=None, stream_sink=None):
         bind = self.call["bind"]
         returns = self.call.get("returns", "file")
         # 一次请求一个方法。call.methods 里每个方法可以带自己
@@ -1176,6 +1183,7 @@ class Engine(object):
 
         seed_info = None
         rate_source = None
+        streamed = None
         try:
             if seed is not None:
                 if self.seed_plan.mode == "arg":
@@ -1232,9 +1240,16 @@ class Engine(object):
                     # 采样率的取值顺序见 _collect_generator；取到的是哪一个来源，
                     #   随结果记进 meta 与响应头，兜底值不冒充引擎给的值。
                     #   每块的形状由 call.generator_item 声明，没写就是宿主原生认的 dict 形状。
-                    data, _rate, rate_source = _collect_generator(
-                        result, method_label, self._generator_rate_fallbacks(),
-                        item_shape=self.call.get("generator_item") or "dict")
+                    if stream_sink is not None:
+                        total, srate, rate_source = _stream_generator(
+                            result, method_label, self._generator_rate_fallbacks(),
+                            self.call.get("generator_item") or "dict", stream_sink)
+                        streamed = {"bytes": total, "sample_rate": srate}
+                        data = b""
+                    else:
+                        data, _rate, rate_source = _collect_generator(
+                            result, method_label, self._generator_rate_fallbacks(),
+                            item_shape=self.call.get("generator_item") or "dict")
                 else:
                     data = result
                     if not isinstance(data, (bytes, bytearray)):
@@ -1253,7 +1268,17 @@ class Engine(object):
                     except Exception:
                         pass
 
-            meta = _wav_meta(data)
+            if streamed is not None:
+                srate = streamed["sample_rate"]
+                meta = {
+                    "bytes": streamed["bytes"],
+                    "sample_rate": srate,
+                    "channels": 1,
+                    "sample_width": 2,
+                    "duration": round(streamed["bytes"] / 2.0 / srate, 3) if srate else None,
+                }
+            else:
+                meta = _wav_meta(data)
             # 播了什么必须记下来。只播不记，就分不清「播了」和「以为播了」。
             meta["seed_applied"] = "+".join(seed_info["applied"]) if seed_info and seed_info["applied"] else None
             if seed_info and seed_info["failed"]:
@@ -1454,6 +1479,33 @@ def _unpack_generator_item(item, call_desc, item_shape):
     return speech, _positive_rate(item.get("sample_rate")), False
 
 
+def _speech_to_pcm16(speech, already_int16):
+    """一块生成器产出 → PCM16 小端字节（单声道交错前）。"""
+    import array
+    try:
+        import torch
+    except ImportError:
+        torch = None
+    if already_int16:
+        # 数据已经是 int16 整数，只需要夹限，不许再缩放。
+        #   喂给它一个 int16 值再乘 32767 = 把 1000 变成 32,767,000，
+        #   夹到 ±32768 后几乎每个采样点都顶满，输出爆音。
+        x = array.array("h")
+        for v in speech:
+            x.append(max(-32768, min(32767, int(v))))
+        return x.tobytes()
+    if torch is not None and isinstance(speech, torch.Tensor):
+        flat = speech.detach().to("cpu").reshape(-1)
+        # 浮点 → int16：乘 32767 再夹。 不写 32768
+        # 那个在 +1.0 时会溢出成 -32768（那一格 audible 的「咔」）。
+        return flat.clamp(-1.0, 1.0).mul(32767.0).round().to(torch.int16).numpy().tobytes()
+    x = array.array("h")
+    for v in speech:
+        iv = int(round(float(v) * 32767.0))
+        x.append(max(-32768, min(32767, iv)))
+    return x.tobytes()
+
+
 def _collect_generator(result, call_desc, fallbacks=None, item_shape="dict"):
     """把上游的生成器收成一个 WAV 字节流，返回 (字节, 采样率, 来源)。
 
@@ -1478,7 +1530,6 @@ def _collect_generator(result, call_desc, fallbacks=None, item_shape="dict"):
       - 落盘用标准库 `wave` + 手写 int16，不 import torchaudio：
         宿主只用标准库（这个进程跑在引擎自己的 venv 里，torchaudio 装没装宿主说了不算）。
     """
-    import array
     chunks = []
     item_rates = []
     for item in result:
@@ -1500,46 +1551,58 @@ def _collect_generator(result, call_desc, fallbacks=None, item_shape="dict"):
     else:
         rate, source = GENERATOR_FALLBACK_RATE, "fallback"
 
-    try:
-        import torch
-    except ImportError:
-        torch = None
-
-    waves = []
-    for t, already_int16 in chunks:
-        if already_int16:
-            # 数据已经是 int16 整数，只需要夹限，不许再缩放。
-            #   喂给它一个 int16 值再乘 32767 = 把 1000 变成 32,767,000，
-            #   夹到 ±32768 后几乎每个采样点都顶满，输出爆音。
-            x = array.array("h")
-            for v in t:
-                x.append(max(-32768, min(32767, int(v))))
-        elif torch is not None and isinstance(t, torch.Tensor):
-            flat = t.detach().to("cpu").reshape(-1)
-            # 浮点 → int16：乘 32767 再夹。 不写 32768
-            # 那个在 +1.0 时会溢出成 -32768（那一格 audible 的「咔」）。
-            x = flat.clamp(-1.0, 1.0).mul(32767.0).round().to(torch.int16).numpy()
-        else:
-            x = array.array("h")
-            for v in t:
-                iv = int(round(float(v) * 32767.0))
-                x.append(max(-32768, min(32767, iv)))
-        waves.append(x)
-    # 单块时直接用那一块，省一次拷贝；多块时必须从空数组开始再把每一块都拼进去。
-    #   从 waves[1:] 开始拼会把第一块原样丢掉。不报错、不告警，流式产出的头一段
-    #   音频就这样消失了，只有细听才能发现。
-    data = waves[0] if len(waves) == 1 else array.array("h")
-    if len(waves) > 1:
-        for w in waves:
-            data.extend(w)
+    waves = [_speech_to_pcm16(t, already_int16) for t, already_int16 in chunks]
+    data = b"".join(waves)
 
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(int(rate))
-        w.writeframes(data.tobytes())
+        w.writeframes(data)
     return buf.getvalue(), int(rate), source
+
+
+def _stream_generator(result, call_desc, fallbacks, item_shape, sink):
+    """逐块把生成器产出推给 sink(pcm_bytes, rate)，返回 (总字节, 采样率, 来源)。
+
+    采样率必须在第一块就定下来（WAV 头要先写出去）；之后每块若带采样率必须一致。
+    """
+    rate = None
+    source = None
+    total = 0
+    got = False
+    for item in result:
+        speech, r, already_int16 = _unpack_generator_item(item, call_desc, item_shape)
+        if r is not None:
+            if rate is not None and r != rate:
+                raise RuntimeError(
+                    "%s 中途换了采样率（%s → %s）：流式响应没法改 WAV 头"
+                    % (call_desc, rate, r))
+            if source is None or source == "fallback":
+                rate, source = r, "item"
+        if rate is None:
+            if fallbacks:
+                rate, source = fallbacks[0]
+            else:
+                rate, source = GENERATOR_FALLBACK_RATE, "fallback"
+        pcm = _speech_to_pcm16(speech, already_int16)
+        total += len(pcm)
+        got = True
+        sink(pcm, int(rate))
+    if not got:
+        raise RuntimeError("%s 一个字节都没吐（生成器是空的）" % call_desc)
+    return total, int(rate), source
+
+
+def _wav_stream_header(rate, channels=1, bits=16):
+    """流式 WAV 头：长度未知，RIFF/data 长度写 0xFFFFFFFF（ffmpeg 管道输出同一约定）。"""
+    import struct
+    brate = int(rate) * channels * bits // 8
+    align = channels * bits // 8
+    return (b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE"
+            + b"fmt " + struct.pack("<IHHIIHH", 16, 1, channels, int(rate), brate, align, bits)
+            + b"data" + struct.pack("<I", 0xFFFFFFFF))
 
 
 def _declared_device(call):
@@ -1608,6 +1671,24 @@ class Handler(BaseHTTPRequestHandler):
         payload = {"detail": message}
         payload.update(extra)
         self._send(code, payload)
+
+    def _write_chunk(self, data):
+        if not data:
+            return
+        self.wfile.write(("%X\r\n" % len(data)).encode("ascii"))
+        self.wfile.write(data)
+        self.wfile.write(b"\r\n")
+        try:
+            self.wfile.flush()
+        except (OSError, ValueError):
+            pass
+
+    def _end_chunks(self):
+        self.wfile.write(b"0\r\n\r\n")
+        try:
+            self.wfile.flush()
+        except (OSError, ValueError):
+            pass
 
     def _read_json(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -1699,19 +1780,48 @@ class Handler(BaseHTTPRequestHandler):
         if method_cfg and method_cfg.get("call_time") is not None:
             call_time = set(method_cfg["call_time"])
         call_params = {k: body[k] for k in body if k in call_time}
+        want_stream = _stream_requested(body, prof) and eng.can_stream()
+        stream_state = {"started": False}
+
+        def _stream_sink(pcm, rate):
+            if not stream_state["started"]:
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("X-Engine", prof["id"])
+                self.send_header("X-Sample-Rate", str(rate))
+                self.send_header("X-Streaming", "true")
+                self.end_headers()
+                self._write_chunk(_wav_stream_header(rate))
+                stream_state["started"] = True
+            self._write_chunk(pcm)
 
         with eng.infer_lock:
             eng.busy = True
             try:
-                data, meta = eng.synthesize(text, ref, call_params, seed=seed,
-                                            method_cfg=method_cfg, ref_text=ref_text,
-                                            phonemes=phonemes)
+                if want_stream:
+                    data, meta = eng.synthesize(text, ref, call_params, seed=seed,
+                                                method_cfg=method_cfg, ref_text=ref_text,
+                                                phonemes=phonemes, stream_sink=_stream_sink)
+                else:
+                    data, meta = eng.synthesize(text, ref, call_params, seed=seed,
+                                                method_cfg=method_cfg, ref_text=ref_text,
+                                                phonemes=phonemes)
                 eng.served += 1
             # SystemExit 同加载段：上游推理途中 sys.exit() 时照样回 500 带 traceback，
             #   请求不会变成一条没有回应的断连。
             except (Exception, SystemExit):
                 tb = traceback.format_exc()
                 sys.stderr.write("%s INFER FAILED\n%s\n" % (BANNER, tb))
+                if stream_state["started"]:
+                    # 响应头已经发出去了，不能再回 JSON 错误；以终止块收尾并断开，
+                    #   让上层看到的是截断的音频而不是两个响应拼在一起。
+                    try:
+                        self._end_chunks()
+                    except (OSError, ValueError):
+                        pass
+                    self.close_connection = True
+                    return
                 self._fail(500, "%s inference failed" % prof["id"], traceback=tb)
                 return
             finally:
@@ -1720,6 +1830,13 @@ class Handler(BaseHTTPRequestHandler):
         _status("%s served bytes=%s sr=%s dur=%ss infer=%ss rtf=%s seed=%s\n" % (
             BANNER, meta.get("bytes"), meta.get("sample_rate"), meta.get("duration"),
             meta.get("infer_seconds"), meta.get("rtf"), meta.get("seed_applied")))
+
+        if stream_state["started"]:
+            try:
+                self._end_chunks()
+            except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
+                pass
+            return
 
         # 直接返回 WAV 字节流：模仿传输，不模仿词汇表。
         # 这一条是「lib/ 响应侧零改动」的全部理由。
@@ -1759,6 +1876,17 @@ LEGACY_REF_AUDIO_KEY = "ref_audio_path"
 CORE_KEYS = frozenset({REQUEST_TEXT_KEY, PHONEMES_KEY, REQUEST_REF_AUDIO_KEY,
                       REQUEST_REF_TEXT_KEY, LEGACY_REF_AUDIO_KEY, "seed", "format",
                       "media_type", "method"})
+def _stream_requested(body, profile):
+    """请求里是否要求分块响应：看名片把平台词 streaming 映射到哪个键。"""
+    if not profile.get("streaming"):
+        return False
+    key = (profile.get("maps") or {}).get("streaming")
+    if not key:
+        return False
+    v = body.get(key)
+    return v not in (None, False, 0, "", "0", "false", "False")
+
+
 def request_ref_audio(body):
     """请求里的参考音频路径；没给或给了空串都是 None。"""
     ref = body.get(REQUEST_REF_AUDIO_KEY)
