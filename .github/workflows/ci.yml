@@ -181,15 +181,58 @@ jobs:
       - name: 构建前端
         run: npm run build
 
-  # 部署链路真跑一遍：不只跑单元测试，而是在三个平台上真实执行部署与启停脚本。
+      # macOS 的部署冒烟合在 test 作业尾部：同一提交只占一个 macOS 队列位，
+      # 避免公共仓库 macOS runner 排队时两个作业互相挤占而被 15 分钟队列上限取消。
+      - name: 部署 dry-run（macOS 薄壳）
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash tools/deploy/bootstrap.sh --dry-run
+
+      - name: 建根 venv 并装平台依赖（macOS 薄壳）
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash tools/deploy/bootstrap.sh --venv-only
+
+      - name: 核对根 venv 与平台依赖（macOS）
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          PY=venv/bin/python
+          "$PY" -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version; print('python', sys.version.split()[0])"
+          "$PY" -m uv --version
+          "$PY" -c "import packaging, huggingface_hub, hf_transfer, modelscope; print('platform packages ok')"
+
+      - name: PyTorch 后端选择 dry-run（macOS 薄壳）
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash tools/deploy/install-torch.sh --dry-run
+
+      - name: 启停脚本 dry-run（macOS 薄壳）
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bash tools/scripts/start.sh --dry-run
+          bash tools/scripts/stop.sh --dry-run
+
+      - name: 留档部署日志（macOS）
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-logs-macos-latest
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # 部署链路真跑一遍：不只跑单元测试，而是在干净检出上真实执行部署与启停脚本。
   #   跑 --dry-run 覆盖「读配置、算计划、打报告」；再跑 --venv-only 真正建根 venv、
   #   装 requirements-platform 并做导入核对，覆盖跨平台薄壳（.bat / .sh）与 Node 主体。
   #   torch 只跑 dry-run（不下载几 GB 权重），启停脚本也只跑 --dry-run（不起进程、不占端口）。
+  #   macOS 的同类步骤在 test 作业尾部（每个提交只占一个 macOS runner 位）。
   deploy-smoke:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
 
