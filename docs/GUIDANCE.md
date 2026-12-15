@@ -3,8 +3,8 @@
 > 最后核对：2026-12-16
 >
 > 适用对象：在本地或受控内网部署、使用 Aurivox 工作台与 OpenAI 兼容接口的最终用户及运维人员。
-> 产品名称为 **Aurivox**，定位为本地优先、跨平台、引擎无关的 TTS 基础平台：以 `engines/<id>/manifest.json` 名片接入本地/远程引擎，提供统一推理合成、试听与参考对比、音色资产、配方、逐字读音校对、五步引擎接入向导、可选 Flow 画布与 OpenAI 兼容 API。GPT-SoVITS 是内置引擎之一，训练线仍由平台承载。
-> 跨平台口径：架构支持 Windows / macOS / Linux 的启动脚本与路径推导（`tools/scripts/start.sh`、`stop.sh`、`tools/deploy/bootstrap.sh`、`lib/engines/platformPaths.js`；`tools/cli/install-torch.js` 可选 CUDA / XPU / ROCm / CPU），但正式回归以 **Windows + NVIDIA CUDA** 为主，macOS / Linux 尚未完整回归；训练线（UVR5 / S1 / S2）仍绑定 GPT-SoVITS 与 NVIDIA CUDA；引擎环境与权重多属本机安装数据。
+> 产品名称为 **Aurivox**，定位为本地优先、全平台兼容、引擎无关的 TTS 基础平台：以 `engines/<id>/manifest.json` 名片接入本地/远程引擎，提供统一推理合成、试听与参考对比、音色资产、配方、逐字读音校对、五步引擎接入向导、可选 Flow 画布与 OpenAI 兼容 API。GPT-SoVITS 是内置引擎之一，训练线仍由平台承载。
+> 跨平台与硬件口径：Windows / Linux / macOS 均提供启动、部署脚本与路径推导（`tools/scripts/start.sh`、`stop.sh`、`tools/deploy/bootstrap.sh`、`lib/engines/platformPaths.js`）；`tools/cli/install-torch.js` 按本机设备自动选择 CUDA / XPU / ROCm / CPU 后端（macOS 使用 CPU 构建 + MPS）。平台不将 Windows 或 NVIDIA CUDA 作为运行前提；当前开发与校验环境为 Windows + Intel XPU / CPU（无 NVIDIA GPU），自动化测试在 Windows 与 Ubuntu 上运行。训练线仍绑定 GPT-SoVITS 引擎，其非 NVIDIA 设备路径尚未完整验证；引擎环境与权重多属本机安装数据。
 
 ## 一、产品入口
 
@@ -16,9 +16,9 @@
 
 | 项目 | 要求 |
 | --- | --- |
-| 操作系统 | Windows 10 / 11 x64 为正式支持环境；macOS / Linux 提供启动与部署脚本，架构支持但未完整回归。 |
-| 推理硬件 | 推荐 NVIDIA GPU + CUDA。`install-torch.js` 自动按本机设备选择：NVIDIA → CUDA（默认 cu121，并配 `onnxruntime-gpu==1.18.0`）；Intel → XPU；AMD → ROCm（官方 wheel 仅 Linux，Windows 回退 CPU）；其余 → CPU 版 torch/onnxruntime。无 NVIDIA 显卡时推理可回退 CPU，速度较慢。 |
-| 训练硬件 | 训练线（UVR5 人声提取、S1/S2 微调）当前绑定 GPT-SoVITS 与 NVIDIA CUDA；无 CUDA 时开始微调会弹出确认（提示耗时数小时至数十倍且 UVR5 不可用），CPU 微调不属于目标环境。 |
+| 操作系统 | Windows / Linux / macOS（64 位），均提供启动与部署脚本；自动化测试在 Windows 与 Ubuntu 上运行，macOS 尚未完成全部引擎的真机回归。 |
+| 推理硬件 | 设备无关。`install-torch.js` 自动按本机设备选择：NVIDIA → CUDA（默认 cu121，并配 `onnxruntime-gpu==1.18.0`）；Intel → XPU；AMD → ROCm（官方 wheel 仅 Linux，Windows 回退 CPU）；其余 → CPU 版 torch/onnxruntime（macOS 使用 CPU 构建 + MPS）。无 NVIDIA 显卡时推理可使用 XPU 或 CPU，速度较慢。 |
+| 训练硬件 | 训练线（UVR5 人声提取、S1/S2 微调）当前绑定 GPT-SoVITS 引擎，尚未通用化到其它引擎；其上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证。无 CUDA 时开始微调会弹出确认（提示耗时数小时至数十倍且 UVR5 可能不可用）。 |
 | 显存 | 微调建议 ≥ 8 GB；≤ 4 GB 可运行但有 OOM 风险（界面会提醒，可调小 Batch Size 或使用 Low VRAM 预设）。UVR5 的 MDX-Net 默认参数按 4 GB 显存设计，长音频仍可能 OOM。 |
 | 网络 | 首次部署需联网下载依赖、PyTorch、ffmpeg（可选）与模型权重，模型约 10 GB 量级（取决于所选模型组）；模型下载脚本支持 `--mirror` 使用 hf-mirror。 |
 | Python | 发行包内置 Python 3.11（`tools/runtime/python`）。`deploy.bat` 依赖内置 Python 运行部署向导；`bootstrap.js` 在内置 Python 缺失时回退到 PATH 上的 `python3` / `python`，期望 3.11.x（其它版本仅警告并继续，预编译 wheel 可能不兼容）。 |
@@ -52,7 +52,7 @@ tools\deploy\bootstrap.bat --venv-only
 node tools/deploy/bootstrap.js --dry-run
 ```
 
-  - 默认安装 `requirements-gpt-sovits.txt`；`--platform-only` 改用 `requirements-platform.txt`（`uv`、`packaging`、`hf_transfer`、`huggingface_hub`、`modelscope`），不安装 torch/CUDA，训练线不可用；`--venv-only` 只创建/重建根 `venv` 并按平台瘦版 requirements 安装后退出，不装 torch、不下 ffmpeg、不恢复 Node 依赖、不下载模型；`--dry-run` 只打印计划和路径，不安装、不改文件。
+  - 默认安装 `requirements-gpt-sovits.txt`；`--platform-only` 改用 `requirements-platform.txt`（`uv`、`packaging`、`hf_transfer`、`huggingface_hub`、`modelscope`），不安装 torch 与设备后端，训练线不可用；`--venv-only` 只创建/重建根 `venv` 并按平台瘦版 requirements 安装后退出，不装 torch、不下 ffmpeg、不恢复 Node 依赖、不下载模型；`--dry-run` 只打印计划和路径，不安装、不改文件。
   - 两份 requirements 均以 `--no-deps` 安装。torch / onnxruntime 不在锁文件内，统一由 `tools/cli/install-torch.js` 安装（薄壳为 `tools/deploy/install-torch.bat` / `.sh`）；默认目标是根 `venv`，安装到引擎自己的环境时用 `--python` 指定解释器：
 
 ```bat
@@ -227,7 +227,7 @@ Tune 页仅在当前引擎名片 `capabilities.supports_finetune` 为 true 时�
 
 ### Q3. CUDA 不可用 / 状态徽标显示 No CUDA?
 
-`No CUDA` 来自平台向操作系统探测设备的结果。若本机确有 NVIDIA 显卡，确认驱动已安装且 `nvidia-smi` 可用，然后按本机设备重装 torch：根 `venv` 运行 `node tools/cli/install-torch.js --backend cuda`；引擎环境运行 `node tools/cli/install-torch.js --python <引擎解释器> --backend cuda`（例如 `engines/gpt-sovits/.venv/Scripts/python.exe`，macOS / Linux 为 `engines/gpt-sovits/.venv/bin/python`）。若本机没有 NVIDIA 显卡，CPU 回退属正常：推理可用但更慢；无 CUDA 时 Tune 页开始训练会弹出确认（极慢且 UVR5 不可用），训练线本身要求 NVIDIA CUDA。可通过 `GET /api/health` 的 `cuda` / `hardware`、`node tools/dev/check-engine-env.cjs --deep --engine <id>` 核对实际环境。
+`No CUDA` 来自平台向操作系统探测 NVIDIA CUDA 设备的结果；在没有 NVIDIA 显卡的机器（例如 Intel XPU 或纯 CPU 环境）上显示 `No CUDA` 属于预期状态，推理仍由对应后端执行。若本机确有 NVIDIA 显卡，确认驱动已安装且 `nvidia-smi` 可用，然后按本机设备重装 torch：根 `venv` 运行 `node tools/cli/install-torch.js --backend cuda`；引擎环境运行 `node tools/cli/install-torch.js --python <引擎解释器> --backend cuda`（例如 `engines/gpt-sovits/.venv/Scripts/python.exe`，macOS / Linux 为 `engines/gpt-sovits/.venv/bin/python`）。Intel 设备对应 `--backend xpu`，AMD/Linux 对应 `--backend rocm`，其余可用 `--backend cpu`。无 CUDA 时 Tune 页开始训练会弹出确认（极慢且 UVR5 可能不可用）；训练线当前绑定 GPT-SoVITS 引擎，非 NVIDIA 设备路径尚未完整验证。可通过 `GET /api/health` 的 `cuda` / `hardware`、`node tools/dev/check-engine-env.cjs --deep --engine <id>` 核对实际环境。
 
 ### Q4. 提示一台引擎都没有 / 某台引擎启动失败?
 
@@ -290,8 +290,8 @@ venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --force
 
 ## 六、已知限制与边界
 
-1. 正式回归环境为 Windows 10 / 11 x64 + NVIDIA CUDA；macOS / Linux 提供启动脚本与路径推导，但未完整回归。`install-torch.js` 虽支持 XPU / ROCm / CPU 构建，非 NVIDIA 路径不属于正式回归范围；Windows 上的 AMD 设备自动落 CPU 构建，ROCm 官方 wheel 仅提供 Linux 版本。
-2. 训练线（UVR5 人声提取、S1 / S2 微调、发布与精修）当前绑定 GPT-SoVITS 与 NVIDIA CUDA，Python 使用 `engines/gpt-sovits/.venv`，尚未通用化到其它引擎；Tune 页仅在当前引擎名片声明 `supports_finetune: true` 时显示。推理可回退 CPU 但明显更慢；无 CUDA 时微调仅能在显式确认后以极慢速度尝试，UVR5 不可用；微调建议显存 ≥ 8 GB，≤ 4 GB 有 OOM 风险，MDX-Net 默认参数按 4 GB 显存设计。
+1. 运行环境：平台不限定操作系统或显卡厂商；Windows / Linux / macOS 均提供启动脚本与路径推导，`install-torch.js` 支持 CUDA / XPU / ROCm / CPU 构建（macOS 使用 CPU 构建 + MPS，Windows 上的 AMD 设备自动落 CPU 构建，ROCm 官方 wheel 仅提供 Linux 版本）。自动化测试在 Windows 与 Ubuntu 上运行；macOS 与部分引擎组合尚未完成真机全量回归，可能出现平台差异。
+2. 训练线（UVR5 人声提取、S1 / S2 微调、发布与精修）当前绑定 GPT-SoVITS 引擎，Python 使用 `engines/gpt-sovits/.venv`，尚未通用化到其它引擎；Tune 页仅在当前引擎名片声明 `supports_finetune: true` 时显示。上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证：无 CUDA 时微调仅能在显式确认后以极慢速度尝试，UVR5 可能不可用；微调建议显存 ≥ 8 GB，≤ 4 GB 有 OOM 风险，MDX-Net 默认参数按 4 GB 显存设计。
 3. 引擎接入依赖本机数据：`engines/<id>/` 下的上游源码、`.venv`、权重与下载记录多属本机安装数据，通常不进入版本库；换机或重装后需通过接入向导或引擎说明重新安装环境与获取权重。安装路径建议使用纯英文、无空格路径；非 ASCII 路径仅告警不拒绝，部分 Windows 配置下仍可能导致 Python / ffmpeg 启动失败。
 4. 流式输出仅支持 `wav` / `ogg`，与其它 `response_format` 互斥；非 WAV 输出与 UVR5、非 WAV 素材解码依赖 ffmpeg，`download_ffmpeg.py` 仅支持 Windows，macOS / Linux 需自行提供系统 ffmpeg / ffprobe。`cli` 形态引擎暂不支持分块流式。
 5. Flow 为可选功能，默认关闭：设置 `FLOWGRAPH_ENABLED=1` 启用画布路由与 Flow 页签，设置 `FLOW_ENABLED=1` 启用 Flow 工作流 API（`/api/flow/*`）；画布中的引擎节点需显式提供 `engine_id`，平台不代为选择默认引擎。

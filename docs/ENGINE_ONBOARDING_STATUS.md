@@ -36,12 +36,12 @@
 7. **Workbench / API / Flow 共用一条调用**
    - 现状：`/api/generate` 与 `/v1/audio/speech` 共用 `lib/services/synthesisService.js`；Flow 的 `io.engine` 节点经 `lib/flowgraph/adapter.js` 调同一合成服务，强制 `engine_id` 与音色，只转发名片声明的参数。`[读码]`
    - 现状：引擎通道支持 HTTP 自带服务与 stdio 零端口传输；`lib/engines/stdioTransport.js` 支持 chunked 流式响应，宿主对 `returns = "generator"` 且名片声明流式的请求按块写 WAV，已接通 stdio 宿主流式输出与 `/v1/audio/speech` 的 OpenAI 兼容流式。`[读码]` / `[实测]`（见 `ONBOARDING_PLAN.md` A163 记录）
-   - 边界：Flow 默认关闭，需 `FLOWGRAPH_ENABLED=1`；训练线不在这一调用模型内（仍绑 GPT-SoVITS + NVIDIA CUDA）。
+   - 边界：Flow 默认关闭，需 `FLOWGRAPH_ENABLED=1`；训练线不在这一调用模型内（仍绑定 GPT-SoVITS 引擎）。
 
 ## 已知边界
 
-- 训练线（人声提取、切片、ASR、微调等）仍绑定 GPT-SoVITS 与 NVIDIA CUDA，尚未通用化到其它引擎。
-- 正式回归以 Windows + NVIDIA CUDA 为主；Windows/macOS/Linux 的启动与路径分支已有，CUDA/XPU/ROCm/CPU 设备后端可选，但非 Windows 未完整回归。
+- 训练线（人声提取、切片、ASR、微调等）仍绑定 GPT-SoVITS 引擎，尚未通用化到其它引擎；非 NVIDIA 设备上的训练路径尚未完整验证。
+- 平台不将 Windows 或 NVIDIA CUDA 作为运行前提：Windows / Linux / macOS 均有启动、部署与路径分支，设备后端按本机硬件在 CUDA / XPU / ROCm / CPU 间自动选择（macOS 使用 CPU 构建 + MPS）。当前开发与校验环境为 Windows + Intel XPU / CPU（无 NVIDIA GPU），自动化测试在 Windows 与 Ubuntu 上运行；macOS 与部分引擎组合尚未完成真机全量回归。
 - 具体引擎需要本机环境与权重；引擎环境/权重多为本机安装数据，不进版本库。
 - 平台只验不建；第 5 步真跑才能判出得了声，A 级只检查非空可解析 WAV，不判读音内容。
 - stdio 宿主流式与 OpenAI API 流式已接通；流式能力仍取决于具体引擎名片声明与底层支持。

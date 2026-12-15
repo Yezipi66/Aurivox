@@ -2,7 +2,7 @@
 
 > 最后核对：2026-12-16
 
-Aurivox 是本地优先（local-first）、跨平台、引擎无关的 TTS 基础平台：通过 `engines/<id>/manifest.json` 名片接入本地或远程 TTS 引擎，统一提供推理合成、试听/参考对比、音色资产、配方、逐字读音校对、五步引擎接入向导、可选 Flow 画布与 OpenAI 兼容 API。
+Aurivox 是本地优先（local-first）、全平台兼容（Windows / Linux / macOS）、引擎无关的 TTS 基础平台：通过 `engines/<id>/manifest.json` 名片接入本地或远程 TTS 引擎，统一提供推理合成、试听/参考对比、音色资产、配方、逐字读音校对、五步引擎接入向导、可选 Flow 画布与 OpenAI 兼容 API。平台采用 AGPL-3.0 开源协议。
 
 ## 分层
 
@@ -17,8 +17,8 @@ Aurivox 是本地优先（local-first）、跨平台、引擎无关的 TTS 基�
 
 ## 边界
 
-- 训练线（人声提取、切片、ASR、微调等）当前仍绑定 GPT-SoVITS 与 NVIDIA CUDA，尚未通用化到其它引擎。
-- 正式回归以 Windows + NVIDIA CUDA 为主；macOS / Linux 已有启动与路径分支，但尚未完整回归。
+- 训练线（人声提取、切片、ASR、微调等）当前仍绑定 GPT-SoVITS 引擎，尚未通用化到其它引擎；非 NVIDIA 设备上的训练路径尚未完整验证。
+- 平台不限定操作系统或显卡厂商：Windows / Linux / macOS 均有启动、部署与路径支持，设备后端按本机硬件在 CUDA / XPU / ROCm / CPU 间自动选择（macOS 使用 CPU 构建 + MPS）；自动化测试在 Windows 与 Ubuntu 运行，macOS 与部分引擎组合尚未完成真机全量回归。
 - 具体引擎可用性取决于本机环境与权重；平台不代装环境、不代下权重，第 5 步真跑才判出得了声。
 
 ## 文档入口
