@@ -21,19 +21,17 @@ jobs:
       contents: read
       pull-requests: write
 
-    # 跑两个平台。
-    #   为什么是 Windows + Linux 两个，而不是只挑一个：
-    #     · Windows 是产品当前声明支持的平台（README「支持：Windows 10/11 x64」）。
-    #       只跑 Linux 会让 Windows 上的行为没人守。
-    #     · Linux 是产品正在铺的方向（lib/ 与 tools/ 下已有 40 多处 posix 分支）。
-    #       只跑 Windows 会让那些分支永远没人验证 —— 它们写错了也没人知道。
-    #   ⇒ 两个都跑，各守各的。
+    # 跑三个平台。
+    #   产品定位是全平台兼容、设备无关的 TTS 基础平台：
+    #     · Windows 是当前开发与校验环境，但不再是唯一目标平台；
+    #     · Linux / macOS 已有启动、部署与路径分支，必须一起跑，否则那些分支没人守；
+    #     · 平台测试只需要 Node 与 Python，不需要显卡或引擎权重，三个平台每次提交都跑得起。
     strategy:
-      fail-fast: false        # 一个平台红了，另一个照样跑完（两边的原因不同，都要看到）
+      fail-fast: false        # 一个平台红了，其它照样跑完（两边的原因不同，都要看到）
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: 检出
@@ -182,3 +180,102 @@ jobs:
 
       - name: 构建前端
         run: npm run build
+
+  # 部署链路真跑一遍：不只跑单元测试，而是在三个平台上真实执行部署与启停脚本。
+  #   跑 --dry-run 覆盖「读配置、算计划、打报告」；再跑 --venv-only 真正建根 venv、
+  #   装 requirements-platform 并做导入核对，覆盖跨平台薄壳（.bat / .sh）与 Node 主体。
+  #   torch 只跑 dry-run（不下载几 GB 权重），启停脚本也只跑 --dry-run（不起进程、不占端口）。
+  deploy-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+
+      - name: 装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 装 Python
+        uses: actions/setup-python@v5
+        with:
+          # 与 embedded runtime 一致的 3.11：bootstrap 回退到系统解释器时要求 3.11.x。
+          python-version: '3.11'
+
+      - name: 脚本语法检查
+        shell: bash
+        run: |
+          for f in tools/deploy/bootstrap.js tools/cli/install-torch.js tools/cli/start.js tools/cli/stop.js; do
+            node --check "$f"
+          done
+          python -m py_compile tools/deploy/deploy_wizard.py tools/deploy/download_models.py tools/deploy/download_ffmpeg.py
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            bash -n tools/deploy/bootstrap.sh tools/deploy/install-torch.sh tools/scripts/start.sh tools/scripts/stop.sh
+          fi
+
+      - name: 部署 dry-run（Windows 薄壳）
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: tools\deploy\bootstrap.bat --dry-run
+
+      - name: 部署 dry-run（POSIX 薄壳）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash tools/deploy/bootstrap.sh --dry-run
+
+      - name: 建根 venv 并装平台依赖（Windows 薄壳）
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: tools\deploy\bootstrap.bat --venv-only
+
+      - name: 建根 venv 并装平台依赖（POSIX 薄壳）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash tools/deploy/bootstrap.sh --venv-only
+
+      - name: 核对根 venv 与平台依赖
+        shell: bash
+        run: |
+          if [ -x venv/bin/python ]; then PY=venv/bin/python; else PY=venv/Scripts/python.exe; fi
+          "$PY" -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version; print('python', sys.version.split()[0])"
+          "$PY" -m uv --version
+          "$PY" -c "import packaging, huggingface_hub, hf_transfer, modelscope; print('platform packages ok')"
+
+      - name: PyTorch 后端选择 dry-run（Windows 薄壳）
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: tools\deploy\install-torch.bat --dry-run
+
+      - name: PyTorch 后端选择 dry-run（POSIX 薄壳）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash tools/deploy/install-torch.sh --dry-run
+
+      - name: 启停脚本 dry-run（Windows 薄壳）
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          tools\scripts\start.bat --dry-run
+          tools\scripts\stop.bat --dry-run
+
+      - name: 启停脚本 dry-run（POSIX 薄壳）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bash tools/scripts/start.sh --dry-run
+          bash tools/scripts/stop.sh --dry-run
+
+      - name: 留档部署日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-logs-${{ matrix.os }}
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
