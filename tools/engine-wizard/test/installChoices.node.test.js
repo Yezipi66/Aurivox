@@ -124,7 +124,7 @@ test('锁文件路线：所选后端与锁一致 ⇒ 照锁装，不另装 torch
 test('锁文件路线：换到别的后端 ⇒ 跳过 torch 系，从所选 index 装同一版本', () => {
   const { root } = mkdtempEngine({ 'uv.lock': LOCK })
   const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'ipex',
-    recommendedBackend: 'cuda', exclude: ['torchaudio'] })
+    recommendedBackend: 'cuda', exclude: ['torchaudio'], platform: 'win32' })
   const argv = envArgv(p)
   assert.match(argv[0], /^uv sync --no-install-package torch --no-install-package torchaudio( --python [\d.]+)?$/, argv[0])
   assert.match(argv[1], /install .*torch==2\.8\.0 --index-url https:\/\/download\.pytorch\.org\/whl\/xpu$/)

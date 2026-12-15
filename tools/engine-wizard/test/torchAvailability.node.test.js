@@ -241,7 +241,7 @@ test('suggestTorchUpgrade 也不联网（端点拿它出计划）', () => {
   try {
     const root = makeRoot('myeng', REQ_TORCH_251)
     const r = envMod.suggestTorchUpgrade({
-      id: 'myeng', root, backend: 'ipex',
+      id: 'myeng', root, backend: 'ipex', platform: 'win32',
     })
     assert.ok(r, '断网也要给出结论')
     assert.strictEqual(r.ok, false)

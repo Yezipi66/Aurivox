@@ -64,6 +64,7 @@ test('使用者没选后端时，torch 系也要按本机后端改写', () => {
   const r = IC.applyInstallChoices(dir, GUESS, {
     versionOverrides: { einops: '0.7.0' },
     recommendedBackend: 'ipex',
+    platform: 'win32',
     execute: true,
   })
   assert.ok(!r.ok, '这一步不该报错：' + JSON.stringify(r))
@@ -81,6 +82,7 @@ test('调用方没给 Python 版本时，函数自己算（缺这一项不该静
   const r = IC.applyInstallChoices(dir, GUESS, {
     versionOverrides: { einops: '0.7.0' },
     recommendedBackend: 'ipex',
+    platform: 'win32',
     execute: false,
   })
   assert.ok(!r.ok, '这一步不该报错：' + JSON.stringify(r))

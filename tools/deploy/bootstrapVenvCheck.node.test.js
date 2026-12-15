@@ -104,7 +104,9 @@ function venvInterpreterPath (python, venvDir) {
         return null
       }
       // 探针 venv 与目标 venv 同布局 ⇒ 只留相对位置
-      rel = path.relative(probe, got)
+      // macOS 上 os.tmpdir() 是 /var/folders/...，而 Python 报出来的 sys.executable
+      // 走 realpath 后是 /private/var/folders/...；两边都取 realpath 再算相对路径。
+      rel = path.relative(fs.realpathSync(probe), got)
       if (!rel || rel.startsWith('..')) rel = null
     } finally {
       fs.rmSync(probeDir, { recursive: true, force: true })
@@ -117,6 +119,21 @@ function venvInterpreterPath (python, venvDir) {
 
 function tmpDir (name) {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'aurivox-venvchk-' + name + '-'))
+}
+
+/**
+ * 这个文件系统是否不区分大小写。
+ * 不能按 process.platform 猜：Windows 与 macOS 默认都不区分，Linux 通常区分。
+ * 直接在同一目录里造一个小文件，看换大小写还能不能找到。
+ */
+function fsCaseInsensitive () {
+  const dir = tmpDir('casesens')
+  try {
+    fs.writeFileSync(path.join(dir, 'probe.txt'), '')
+    return fs.existsSync(path.join(dir, 'PROBE.TXT'))
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 test('正样本：找一个能按绝对路径跑起来的解释器', () => {
@@ -160,20 +177,19 @@ test('pyvenv.cfg 里没有 executable 那一行 ⇒ 不通过', () => {
   assert.strictEqual(r.reason, 'no-base-in-pyvenv-cfg')
 })
 
-test('base 路径大小写不同：Windows 上算同一个，posix 上算不同', () => {
-  // Windows 的文件系统不区分大小写，`C:\Python\python.exe` 与
+test('base 路径大小写不同：不区分大小写的文件系统上算同一个，区分时算不同', () => {
+  // Windows 与 macOS 默认文件系统不区分大小写，`C:\Python\python.exe` 与
   // `c:\python\python.exe` 是同一个文件 ⇒ 不能误判成「base 不是它」。
-  // posix 的文件系统区分大小写 ⇒ 那两条路径是两个不同的东西
+  // Linux 等区分大小写的文件系统上那两条路径是两个不同的东西
   // （而且大写那个通常压根不存在）⇒ 判否才是对的。
-  // 把 Windows 的归一规则套到 posix 上，会把「不是同一个文件」判成「是」
-  // ⇒ 坏掉的 venv 被当成好的。
+  // realpath 会按文件系统实际行为把大小写归一或保持原样；不能按 process.platform 猜。
   const py = positivePython()
   const dir = makeCfg(tmpDir('case'), py.toUpperCase())
   const r = venvBaseMatches(dir, py)
-  if (process.platform === 'win32') {
-    assert.strictEqual(r.ok, true, 'Windows 上路径不区分大小写，不该误判')
+  if (fsCaseInsensitive()) {
+    assert.strictEqual(r.ok, true, '不区分大小写的文件系统上不该误判成不同路径')
   } else {
-    assert.strictEqual(r.ok, false, 'posix 上路径区分大小写，大写那个是另一个东西')
+    assert.strictEqual(r.ok, false, '区分大小写的文件系统上大写那个是另一个东西')
     assert.strictEqual(r.reason, 'base-differs')
   }
 })
@@ -273,16 +289,16 @@ test('路径不存在时按绝对路径比 ⇒ 不同的路径仍判否', () => 
   assert.strictEqual(sameInterpreterPath(missing, path.join(d, 'other')), false)
 })
 
-test('大小写不同的路径：只有 Windows 上算同一个', () => {
+test('大小写不同的路径：按文件系统实际行为判', () => {
   // 这条直接验路径比较这一层，不经过 pyvenv.cfg。
-  // posix 的文件系统区分大小写，大写那个路径不存在 ⇒ 判否。
-  // Windows 的文件系统不区分大小写 ⇒ 那个大写路径就是同一个文件 ⇒ 判是。
+  // 不区分大小写的文件系统（Windows、macOS 默认）两个路径指向同一个文件；
+  // 区分大小写的文件系统上大写那个路径不存在 ⇒ 判否。
   const py = positivePython()
   const upper = py.toUpperCase()
   const same = sameInterpreterPath(upper, py)
-  if (process.platform === 'win32') {
-    assert.strictEqual(same, true, 'Windows 上大小写不同的两条路径是同一个文件')
+  if (fsCaseInsensitive()) {
+    assert.strictEqual(same, true, '不区分大小写的文件系统上两条路径指向同一个文件')
   } else {
-    assert.strictEqual(same, false, 'posix 上大小写不同的两条路径不是同一个文件')
+    assert.strictEqual(same, false, '区分大小写的文件系统上两条路径不是同一个文件')
   }
 })

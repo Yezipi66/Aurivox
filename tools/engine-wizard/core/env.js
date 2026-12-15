@@ -75,7 +75,11 @@ function suggestTorchUpgrade (input = {}) {
   }
   if (!backend) return null
   try {
-    const r = judgeTorchVersion({ dir, backend, pythonVersion })
+    // platform 与 installChoices 一样允许调用方注入（默认当前平台）；判据要查对应平台族的轮子表。
+    const r = judgeTorchVersion({
+      dir, backend, pythonVersion,
+      platform: typeof input.platform === 'string' && input.platform ? input.platform : process.platform,
+    })
     if (!r || r.ok) return null
     // 「上游钉的版本在这个后端上不可用」有两种形态，两种都要报给使用者：
     //   ① version-not-on-this-backend：低于这个组合的下界

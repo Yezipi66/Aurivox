@@ -85,8 +85,13 @@ test('跑 .js：输出按行透传，工作目录是引擎目录，退出码如�
     .map((s) => { try { return JSON.parse(s.slice(6)) } catch (e) { return null } })
     .filter(Boolean)
   const cwdLine = lines.map((e) => e.text || '').find((s) => s.startsWith('cwd=')) || ''
-  const norm = (s) => s.replace(/\\/g, '/').toLowerCase()
-  assert.strictEqual(norm(cwdLine), norm(`cwd=${dir}`), '脚本要在引擎目录里跑')
+  const actualCwd = cwdLine.slice('cwd='.length)
+  const canon = (p) => {
+    let out
+    try { out = fs.realpathSync.native(p) } catch (_) { out = p }
+    return out.replace(/\\/g, '/').toLowerCase()
+  }
+  assert.strictEqual(canon(actualCwd), canon(dir), '脚本要在引擎目录里跑')
   assert.ok(lines.some((e) => e.text === 'done'), '第二行输出也要透传')
 })
 
