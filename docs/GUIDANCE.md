@@ -3,8 +3,8 @@
 > 最后核对：2026-12-16
 >
 > 适用对象：在本地或受控内网部署、使用 Aurivox 工作台与 OpenAI 兼容接口的最终用户及运维人员。
-> 产品名称为 **Aurivox**，定位为本地优先、全平台兼容、引擎无关的 TTS 基础平台：以 `engines/<id>/manifest.json` 名片接入本地/远程引擎，提供统一推理合成、试听与参考对比、音色资产、配方、逐字读音校对、五步引擎接入向导、可选 Flow 画布与 OpenAI 兼容 API。GPT-SoVITS 是内置引擎之一，训练线仍由平台承载。
-> 跨平台与硬件口径：Windows / Linux / macOS 均提供启动、部署脚本与路径推导（`tools/scripts/start.sh`、`stop.sh`、`tools/deploy/bootstrap.sh`、`lib/engines/platformPaths.js`）；`tools/cli/install-torch.js` 按本机设备自动选择 CUDA / XPU / ROCm / CPU 后端（macOS 使用 CPU 构建 + MPS）。平台不将 Windows 或 NVIDIA CUDA 作为运行前提；当前开发与校验环境为 Windows + Intel XPU / CPU（无 NVIDIA GPU），自动化测试在 Windows 与 Ubuntu 上运行。训练线仍绑定 GPT-SoVITS 引擎，其非 NVIDIA 设备路径尚未完整验证；引擎环境与权重多属本机安装数据。
+> 产品名称为 **Aurivox**，定位为本地优先、全平台兼容、引擎无关的 TTS 基础平台：以 `engines/<id>/manifest.json` 名片接入本地/远程引擎，提供统一推理合成、试听与参考对比、音色资产、配方、逐字读音校对、五步引擎接入向导、可选 Flow 画布与 OpenAI 兼容 API。GPT-SoVITS 是内置引擎之一；当前训练线只支持 GPT-SoVITS，其他引擎的训练/微调功能尚未实现。
+> 跨平台与硬件口径：Windows / Linux / macOS 均提供启动、部署脚本与路径推导（`tools/scripts/start.sh`、`stop.sh`、`tools/deploy/bootstrap.sh`、`lib/engines/platformPaths.js`）；`tools/cli/install-torch.js` 按本机设备自动选择 CUDA / XPU / ROCm / CPU 后端（macOS 使用 CPU 构建 + MPS）。平台不将 Windows 或 NVIDIA CUDA 作为运行前提；当前开发与校验环境为 Windows + Intel XPU / CPU（无 NVIDIA GPU），自动化测试在 Windows 与 Ubuntu 上运行。训练线当前只支持 GPT-SoVITS 引擎，其他引擎的训练/微调功能尚未实现，其非 NVIDIA 设备路径尚未完整验证；引擎环境与权重多属本机安装数据。
 
 ## 一、产品入口
 
@@ -18,7 +18,7 @@
 | --- | --- |
 | 操作系统 | Windows / Linux / macOS（64 位），均提供启动与部署脚本；自动化测试在 Windows 与 Ubuntu 上运行，macOS 尚未完成全部引擎的真机回归。 |
 | 推理硬件 | 设备无关。`install-torch.js` 自动按本机设备选择：NVIDIA → CUDA（默认 cu121，并配 `onnxruntime-gpu==1.18.0`）；Intel → XPU；AMD → ROCm（官方 wheel 仅 Linux，Windows 回退 CPU）；其余 → CPU 版 torch/onnxruntime（macOS 使用 CPU 构建 + MPS）。无 NVIDIA 显卡时推理可使用 XPU 或 CPU，速度较慢。 |
-| 训练硬件 | 训练线（UVR5 人声提取、S1/S2 微调）当前绑定 GPT-SoVITS 引擎，尚未通用化到其它引擎；其上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证。无 CUDA 时开始微调会弹出确认（提示耗时数小时至数十倍且 UVR5 可能不可用）。 |
+| 训练硬件 | 训练线（UVR5 人声提取、S1/S2 微调）当前只支持 GPT-SoVITS 引擎，其他引擎的训练/微调功能尚未实现；其上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证。无 CUDA 时开始微调会弹出确认（提示耗时数小时至数十倍且 UVR5 可能不可用）。 |
 | 显存 | 微调建议 ≥ 8 GB；≤ 4 GB 可运行但有 OOM 风险（界面会提醒，可调小 Batch Size 或使用 Low VRAM 预设）。UVR5 的 MDX-Net 默认参数按 4 GB 显存设计，长音频仍可能 OOM。 |
 | 网络 | 首次部署需联网下载依赖、PyTorch、ffmpeg（可选）与模型权重，模型约 10 GB 量级（取决于所选模型组）；模型下载脚本支持 `--mirror` 使用 hf-mirror。 |
 | Python | 发行包内置 Python 3.11（`tools/runtime/python`）。`deploy.bat` 依赖内置 Python 运行部署向导；`bootstrap.js` 在内置 Python 缺失时回退到 PATH 上的 `python3` / `python`，期望 3.11.x（其它版本仅警告并继续，预编译 wheel 可能不兼容）。 |
@@ -205,9 +205,9 @@ Windows PowerShell 示例（写入 UTF-8 请求体文件以避免引号转义问
 curl.exe -sS http://127.0.0.1:9886/v1/audio/speech -H "Content-Type: application/json" --data-binary "@body.json" --output out.wav
 ```
 
-### 4.9 训练线（GPT-SoVITS Tune）
+### 4.9 训练线（仅 GPT-SoVITS Tune）
 
-Tune 页仅在当前引擎名片 `capabilities.supports_finetune` 为 true 时显示并可用；训练线当前绑定 GPT-SoVITS 与 NVIDIA CUDA，Python 取自 `lib/training/python.json`（指向 `engines/gpt-sovits/.venv`），尚未通用化到其它引擎。
+Tune 页仅在当前引擎名片 `capabilities.supports_finetune` 为 true 时显示并可用；训练线当前只支持 GPT-SoVITS 引擎，Python 取自 `lib/training/python.json`（指向 `engines/gpt-sovits/.venv`），其他引擎的训练/微调功能尚未实现（目前只接入推理合成等推理侧能力）。
 
 - 流程：Train New Voice 填写显示名（服务端推导 ASCII 音色 id）、语言、输入音频目录并选择训练预设；在管线图中按步骤配置：**Vocal Extraction（人声提取 / UVR5，可选）→ Slicing（切片）→ ASR（Faster Whisper 或 FunASR，可选）→ Preprocess（预处理）→ S1 (GPT) → S2 (SoVITS) → Finalize → Publish**。提供 Default、Low VRAM Safe、Quick Smoke Test、Custom 等预设。
 - 点击 **Start Tuning** 创建任务：同名音色会请求覆盖确认；无 CUDA 会弹出确认；所选 SoVITS 版本底模缺失时按钮禁用并提示先下载底模；启用人声提取但缺少对应 UVR5 模型时主按钮变为下载模型。ASR 选 FunASR 但语言非中文/粤语时会弹出告知（继续 / 切换 Whisper / 取消）。
@@ -291,7 +291,7 @@ venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --force
 ## 六、已知限制与边界
 
 1. 运行环境：平台不限定操作系统或显卡厂商；Windows / Linux / macOS 均提供启动脚本与路径推导，`install-torch.js` 支持 CUDA / XPU / ROCm / CPU 构建（macOS 使用 CPU 构建 + MPS，Windows 上的 AMD 设备自动落 CPU 构建，ROCm 官方 wheel 仅提供 Linux 版本）。自动化测试在 Windows 与 Ubuntu 上运行；macOS 与部分引擎组合尚未完成真机全量回归，可能出现平台差异。
-2. 训练线（UVR5 人声提取、S1 / S2 微调、发布与精修）当前绑定 GPT-SoVITS 引擎，Python 使用 `engines/gpt-sovits/.venv`，尚未通用化到其它引擎；Tune 页仅在当前引擎名片声明 `supports_finetune: true` 时显示。上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证：无 CUDA 时微调仅能在显式确认后以极慢速度尝试，UVR5 可能不可用；微调建议显存 ≥ 8 GB，≤ 4 GB 有 OOM 风险，MDX-Net 默认参数按 4 GB 显存设计。
+2. 训练线（UVR5 人声提取、S1 / S2 微调、发布与精修）当前只支持 GPT-SoVITS 引擎，Python 使用 `engines/gpt-sovits/.venv`，其他引擎的训练/微调功能尚未实现；Tune 页仅在当前引擎名片声明 `supports_finetune: true` 时显示。上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证：无 CUDA 时微调仅能在显式确认后以极慢速度尝试，UVR5 可能不可用；微调建议显存 ≥ 8 GB，≤ 4 GB 有 OOM 风险，MDX-Net 默认参数按 4 GB 显存设计。
 3. 引擎接入依赖本机数据：`engines/<id>/` 下的上游源码、`.venv`、权重与下载记录多属本机安装数据，通常不进入版本库；换机或重装后需通过接入向导或引擎说明重新安装环境与获取权重。安装路径建议使用纯英文、无空格路径；非 ASCII 路径仅告警不拒绝，部分 Windows 配置下仍可能导致 Python / ffmpeg 启动失败。
 4. 流式输出仅支持 `wav` / `ogg`，与其它 `response_format` 互斥；非 WAV 输出与 UVR5、非 WAV 素材解码依赖 ffmpeg，`download_ffmpeg.py` 仅支持 Windows，macOS / Linux 需自行提供系统 ffmpeg / ffprobe。`cli` 形态引擎暂不支持分块流式。
 5. Flow 为可选功能，默认关闭：设置 `FLOWGRAPH_ENABLED=1` 启用画布路由与 Flow 页签，设置 `FLOW_ENABLED=1` 启用 Flow 工作流 API（`/api/flow/*`）；画布中的引擎节点需显式提供 `engine_id`，平台不代为选择默认引擎。
