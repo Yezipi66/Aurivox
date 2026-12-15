@@ -552,7 +552,12 @@ function versionOverrideRoute (dir, guess, ch, recommended, route, write, python
   if (!torchPicked.length && pyVer) {
     try {
       const { judgeTorchVersion } = require('./torchVersionProbe')
-      const j = judgeTorchVersion({ dir, backend: target, pythonVersion: pyVer })
+      // 平台族要跟着调用方声明的 platform 走（缺省才是当前平台）；漏传会让判据在
+      // macOS 上查 mac 族的空轮子表，把可用的 torch 版本误判成装不上。
+      const j = judgeTorchVersion({
+        dir, backend: target, pythonVersion: pyVer,
+        platform: ch.platform || process.platform,
+      })
       // 只有在「上游那版装不上」时才换：装得上就照上游的版本。
       if (j && j.ok === false && j.suggested) torchTarget = j.suggested
     } catch (e) { /* 判不出来 ⇒ 照上游的版本装，不闷头换 */ }
