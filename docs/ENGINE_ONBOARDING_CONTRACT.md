@@ -1,14 +1,10 @@
-# 引擎接入契约（v3 草案）
+# 引擎接入契约（内部记录）
 
-> **状态：草案。** 这份文件是 2026-09-04 重写的，替代已删除的
-> `ENGINE_CONTRACT.md`（3080 行，随「契约退休」在 `c3f0ae8` 删除）。
->
-> ⛔ **它不是规范，是「已实现行为的说明书」。** 每一条都标了证据来源：
-> `[实测]` = 在开发机上跑出来的；`[读码]` = 从代码读的，**未实机验证**。
-> 这不是谦虚 —— 本项目最贵的 bug 全部是「以为跑过了」和「真的跑过」的差。
->
-> **要动手接引擎，看 [`../engines/_TEMPLATE/README.md`](../engines/_TEMPLATE/README.md)**
-> （那是操作手册）。本文件回答「为什么是这样」。
+> **内部记录**：保存引擎接入字段与已实现行为的说明及原因，不是当前名片结构的唯一依据。
+> 现行名片在磁盘上为 `registration` / `invocation` / `acceptance` 三节（`contract_version` 4，兼容旧版），
+> 现行接入流程见 [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md)，方向与现状见
+> [`ENGINE_ONBOARDING_STATUS.md`](./ENGINE_ONBOARDING_STATUS.md)，用户入口见 [`GUIDANCE.md`](./GUIDANCE.md)。
+> 每一条证据来源：`[实测]` = 在开发机上跑出来的；`[读码]` = 从代码读的，未实机验证。
 
 ---
 
@@ -600,8 +596,8 @@ E1 的判据是「随便挑一个渲染点删掉 `engineId`，必须有一条测
 
 | 你想知道 | 读哪 |
 |---|---|
-| **怎么接一个引擎**（操作） | [`../engines/_TEMPLATE/README.md`](../engines/_TEMPLATE/README.md) |
-| **每字段怎么填** | [`../engines/_TEMPLATE/manifest.json`](../engines/_TEMPLATE/manifest.json) 的 `_comment_*` |
+| **怎么接一个引擎**（操作） | [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md) 与 [`GUIDANCE.md`](./GUIDANCE.md) |
+| **每字段怎么填** | 以现行代码 [`lib/engines/contract.js`](../lib/engines/contract.js) 与 [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md) 为准 |
 | **现在在哪、下一刀** | [`ONBOARDING_PLAN.md`](./ONBOARDING_PLAN.md) |
 | 真引擎的完整参照 | `engines/indextts2/manifest.json`（真引擎，595 行） |
 | 抽象层怎么工作 | `lib/engines/*.js` 的文件头注释（那里是最新的） |
