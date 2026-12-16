@@ -233,10 +233,8 @@ node tools/verify-engine.cjs --engine <id> --level A --request req.json
 | 用户指南 | [`docs/GUIDANCE.md`](./docs/GUIDANCE.md) | 面向最终用户的部署、启动、停止与常见问题说明 |
 | 引擎接入 | [`docs/ENGINE_ONBOARDING_CONTRACT.md`](./docs/ENGINE_ONBOARDING_CONTRACT.md) | 引擎接入契约：已实现行为说明（标注 `[实测]` / `[读码]`） |
 | 引擎接入 | [`docs/ENGINE_ADOPTION_FLOW.md`](./docs/ENGINE_ADOPTION_FLOW.md) | 引擎接入流程当前设计：五步流程、下载、名片与表单口径 |
-| 引擎接入 | [`docs/LANGUAGE_FIELD_LEDGER.md`](./docs/LANGUAGE_FIELD_LEDGER.md) | 语种字段与读音覆盖相关台账 |
-| 引擎接入 | [`docs/ONBOARDING_PLAN.md`](./docs/ONBOARDING_PLAN.md) | 引擎接入进度台账（进度与待办以该文档为准） |
 | 引擎接入 | [`docs/ENGINE_ONBOARDING_STATUS.md`](./docs/ENGINE_ONBOARDING_STATUS.md) | 引擎接入方向、目标与当前兑现情况 |
-| 内部记录 | [`docs/README.md`](./docs/README.md) | 内部设计文档索引与维护约定 |
+| 文档索引 | [`docs/README.md`](./docs/README.md) | 文档索引与维护约定 |
 | 历史 | [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) | 版本变更历史 |
 
 ## 已知限制与注意点

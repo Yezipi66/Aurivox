@@ -2,7 +2,7 @@
 
 > 最后核对：2026-12-16
 >
-> 分工：方向与当前现状（本文）· 进度 [`ONBOARDING_PLAN.md`](./ONBOARDING_PLAN.md) · 已实现行为 [`ENGINE_ONBOARDING_CONTRACT.md`](./ENGINE_ONBOARDING_CONTRACT.md) · 流程 [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md) · 语种/读音口径 [`LANGUAGE_FIELD_LEDGER.md`](./LANGUAGE_FIELD_LEDGER.md)。
+> 分工：方向与当前现状（本文）· 已实现行为 [`ENGINE_ONBOARDING_CONTRACT.md`](./ENGINE_ONBOARDING_CONTRACT.md) · 流程 [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md)。
 
 **一句话目标：加一台引擎 = 一个目录 + 一张名片，平台只验不建。** `engines/<id>/manifest.json` 是唯一权威，磁盘结构为 `registration` / `invocation` / `acceptance` 三节（现行 `contract_version` 为 4，兼容旧版 v3 等既有名片）。平台运行时不主动装环境、不下载权重；环境安装与模型下载由接入向导按用户操作执行。
 
@@ -51,7 +51,5 @@
 | 想知道 | 读哪 |
 | --- | --- |
 | 方向与当前现状（本文） | [`ENGINE_ONBOARDING_STATUS.md`](./ENGINE_ONBOARDING_STATUS.md) |
-| 进度、下一刀 | [`ONBOARDING_PLAN.md`](./ONBOARDING_PLAN.md) |
 | 已实现行为与原因 | [`ENGINE_ONBOARDING_CONTRACT.md`](./ENGINE_ONBOARDING_CONTRACT.md) |
 | 五步流程设计 | [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md) |
-| 语种 / 读音字段口径与台账 | [`LANGUAGE_FIELD_LEDGER.md`](./LANGUAGE_FIELD_LEDGER.md) |

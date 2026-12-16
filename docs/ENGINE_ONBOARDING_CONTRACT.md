@@ -598,6 +598,5 @@ E1 的判据是「随便挑一个渲染点删掉 `engineId`，必须有一条测
 |---|---|
 | **怎么接一个引擎**（操作） | [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md) 与 [`GUIDANCE.md`](./GUIDANCE.md) |
 | **每字段怎么填** | 以现行代码 [`lib/engines/contract.js`](../lib/engines/contract.js) 与 [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md) 为准 |
-| **现在在哪、下一刀** | [`ONBOARDING_PLAN.md`](./ONBOARDING_PLAN.md) |
-| 真引擎的完整参照 | `engines/indextts2/manifest.json`（真引擎，595 行） |
+| 真引擎的完整参照 | `engines/<id>/manifest.json`（接入后由本机引擎目录提供） |
 | 抽象层怎么工作 | `lib/engines/*.js` 的文件头注释（那里是最新的） |

@@ -27,6 +27,4 @@ Aurivox 是本地优先（local-first）、全平台兼容（Windows / Linux / m
 - 方向与现状：[`ENGINE_ONBOARDING_STATUS.md`](./ENGINE_ONBOARDING_STATUS.md)
 - 接入契约：[`ENGINE_ONBOARDING_CONTRACT.md`](./ENGINE_ONBOARDING_CONTRACT.md)
 - 接入流程：[`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md)
-- 接入进度：[`ONBOARDING_PLAN.md`](./ONBOARDING_PLAN.md)
-- 语种与读音台账：[`LANGUAGE_FIELD_LEDGER.md`](./LANGUAGE_FIELD_LEDGER.md)
 - 用户指南：[`GUIDANCE.md`](./GUIDANCE.md) · 项目自述：[`../README.md`](../README.md)

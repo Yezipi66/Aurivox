@@ -207,6 +207,11 @@ jobs:
         shell: bash
         run: bash tools/deploy/install-torch.sh --dry-run
 
+      - name: 准备测试引擎夹具（macOS）
+        if: runner.os == 'macOS'
+        shell: bash
+        run: node tools/dev/test-engine-fixture.cjs
+
       - name: 启停脚本 dry-run（macOS 薄壳）
         if: runner.os == 'macOS'
         shell: bash
@@ -299,6 +304,10 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: bash tools/deploy/install-torch.sh --dry-run
+
+      - name: 准备测试引擎夹具
+        shell: bash
+        run: node tools/dev/test-engine-fixture.cjs
 
       - name: 启停脚本 dry-run（Windows 薄壳）
         if: runner.os == 'Windows'

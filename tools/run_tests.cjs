@@ -97,10 +97,15 @@ const interactive = process.stdin.isTTY === true && process.stdout.isTTY === tru
 // 用相对路径照样解析得到，长度只剩仓库内那一段。
 // 目录层级不是主因：测试文件最深也就五层。
 const relFiles = testFiles.map((f) => path.relative(root, f))
+// 平台仓库不装引擎；干净检出里没有名片时，测试期间临时放一份最小夹具，
+// 让依赖「至少一台引擎」的测试仍可执行。真实引擎存在时不覆盖，结束后清理。
+const fixtureEngine = require('./dev/test-engine-fixture.cjs')
+const fixtureState = fixtureEngine.ensure()
 const result = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...relFiles], {
   cwd: root,
   stdio: interactive ? 'inherit' : ['inherit', 'pipe', 'pipe'],
 })
+fixtureEngine.cleanup(fixtureState)
 
 if (!interactive) {
   // stdout 是 Buffer（encoding 没设）⇒ 先转成字符串。

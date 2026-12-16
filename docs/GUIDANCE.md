@@ -135,7 +135,7 @@ npx vite --config wizard.vite.config.mjs
 
 浏览器打开 `http://127.0.0.1:5199/`（`strictPort` 固定 5199，仅绑定 `127.0.0.1`）。
 
-名片在磁盘上按三节组织：`registration`（身份、上游、模型来源、权重位、端口/超时、能力、语种与读音声明、环境落点等静态注册信息）、`invocation`（调用方式，`kind` 为 `python` 或 `cli`，包含参数声明 `parameters` 与调用绑定）、`acceptance`（向导验收记录，可选）。详细字段与流程见 [`ENGINE_ONBOARDING_CONTRACT.md`](./ENGINE_ONBOARDING_CONTRACT.md) 与 [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md)，语种与读音字段口径见 [`LANGUAGE_FIELD_LEDGER.md`](./LANGUAGE_FIELD_LEDGER.md)，接入进度台账见 [`ONBOARDING_PLAN.md`](./ONBOARDING_PLAN.md)。
+名片在磁盘上按三节组织：`registration`（身份、上游、模型来源、权重位、端口/超时、能力、语种与读音声明、环境落点等静态注册信息）、`invocation`（调用方式，`kind` 为 `python` 或 `cli`，包含参数声明 `parameters` 与调用绑定）、`acceptance`（向导验收记录，可选）。详细字段与流程见 [`ENGINE_ONBOARDING_CONTRACT.md`](./ENGINE_ONBOARDING_CONTRACT.md) 与 [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md)。
 
 ### 4.7 多引擎启动、状态接口与验证工具
 
