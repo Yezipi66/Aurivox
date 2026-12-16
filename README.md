@@ -55,7 +55,7 @@ Aurivox 是由引擎名片驱动的 TTS 基础平台：把多台本地或远程 
 ## 跨平台与边界
 
 - **全平台架构**：启动、路径推导与部署脚本覆盖 Windows / Linux / macOS。`lib/engines/platformPaths.js` 按 `process.platform` 将虚拟环境目录推导为 `Scripts/python.exe`（Windows）或 `bin/python`（Linux / macOS）；对应提供 `tools/scripts/start.sh` / `stop.sh` 与 `tools/deploy/bootstrap.sh`。`tools/cli/install-torch.js` 默认探测本机设备并自动选择 PyTorch / onnxruntime 构建：NVIDIA → CUDA、Intel → XPU、AMD → ROCm（官方 wheel 仅 Linux，Windows 回退 CPU）、其余 → CPU（macOS 使用 CPU 构建并走 MPS）。
-- **设备无关的运行前提**：平台不把 Windows 或 NVIDIA CUDA 作为运行前提；当前开发与校验环境为 Windows + Intel XPU / CPU（无 NVIDIA GPU），自动化测试在 Windows 与 Ubuntu 上运行。各引擎能否利用某后端取决于其 PyTorch / onnxruntime 实现；非 Windows 平台与部分引擎组合尚未完成真机全量回归。
+- **设备无关的运行前提**：平台不把 Windows 或 NVIDIA CUDA 作为运行前提；当前开发与校验环境为 Windows + Intel XPU / CPU（无 NVIDIA GPU）。macOS 与 Linux 目前尚未完成实际运行测试：现有 CI 自动化测试与部署脚本冒烟不等同于真机运行及引擎合成验证。各引擎能否利用某后端取决于其 PyTorch / onnxruntime 实现。
 - **训练线边界**：训练线（`lib/training/`，含 UVR5、S1、S2 等）当前只支持 GPT-SoVITS 引擎，使用该引擎的独立环境与权重；其他引擎的训练/微调功能尚未实现。其上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证。
 - **引擎交付边界**：引擎源码、运行环境与模型权重多为本机安装数据，不进入版本库。平台运行期只做校验与调度，不承诺任意上游引擎免配置即插即用；接入者需按名片准备环境、权重与必要适配，并完成接入向导第 5 步验证。`requirements-platform.txt` 与 `--platform-only` 仅安装平台工具链包，不提供引擎运行环境与权重。
 
@@ -65,7 +65,7 @@ Aurivox 是由引擎名片驱动的 TTS 基础平台：把多台本地或远程 
 
 | 项目 | 要求 |
 | --- | --- |
-| 操作系统 | Windows / Linux / macOS（64 位）；均提供启动与部署脚本，CI 覆盖 Windows 与 Ubuntu |
+| 操作系统 | Windows / Linux / macOS（64 位）；均提供启动与部署脚本，当前仅 Windows 经过实际运行测试，macOS 与 Linux 尚未测试 |
 | Node.js | 源码开发与后端运行需要 Node.js >= 18；分发包可携带可移植运行时 |
 | Python | 部署与训练根环境使用 Python 3.11（由部署脚本定位内置或系统解释器）；各引擎使用独立的 `engines/<id>/.venv` |
 | 显卡 | 设备无关：按本机设备自动选择 CUDA / XPU / ROCm / CPU 后端；无 NVIDIA 显卡可使用 XPU 或 CPU 推理，速度与显存占用因引擎而异；训练线设备边界见上文 |
@@ -242,7 +242,7 @@ node tools/verify-engine.cjs --engine <id> --level A --request req.json
 ## 已知限制与注意点
 
 - **训练线绑定**：训练线（UVR5 人声分离、ASR、切片、预处理、S1 / S2 微调等）当前只支持 GPT-SoVITS 引擎，使用该引擎的独立环境与权重；其他引擎的训练/微调功能尚未实现，目前仅接入推理合成等推理侧能力。其上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证。Tune 页签按所选引擎名片是否声明 `capabilities.supports_finetune: true` 决定显示，但平台训练线实现本身仍以 GPT-SoVITS 为固定目标。
-- **跨平台状态**：Windows / Linux / macOS 均提供启动、部署脚本与路径推导；自动化测试在 Windows 与 Ubuntu 上运行，当前开发验证环境为 Windows + Intel XPU / CPU（无 NVIDIA GPU）。macOS 与部分引擎组合尚未完成真机全量回归，可能出现平台或后端差异。
+- **跨平台状态**：Windows / Linux / macOS 均提供启动、部署脚本与路径推导；当前实际运行验证仅覆盖 Windows（开发环境为 Windows + Intel XPU / CPU，无 NVIDIA GPU）。macOS 与 Linux 尚未测试，实际运行与各引擎合成能力仍可能出现平台或后端差异。
 - **引擎环境与权重自备**：平台运行期只校验不代建；各引擎需自备运行环境、依赖与模型权重，或通过接入向导按名片逐步安装。引擎代码、环境与权重多为本机数据，不进入版本库；任意上游引擎不保证免配置即插即用。
 - **ffmpeg 依赖**：平台侧 WAV 输出与流式 `wav` / `ogg` 不依赖 ffmpeg 转码；非 WAV 的 `response_format`、UVR5 人声分离及部分引擎或素材解码需要 ffmpeg。缺失时非 WAV 请求会明确报错而不会静默降级格式。
 - **流式范围**：`stream: true` 仅在 `/v1/audio/speech` 提供，且只支持 `wav` / `ogg`；默认不落盘，`persist: true` 才归档。当前分块流式由 `python` 生成器形态的宿主引擎支持，`cli` 形态暂不分块。
