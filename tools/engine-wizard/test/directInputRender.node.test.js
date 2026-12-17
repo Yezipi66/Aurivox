@@ -344,3 +344,17 @@ test('已列出的文件可以折叠，收起后只剩仓库行', async () => {
   assert.strictEqual(container.querySelectorAll('table tbody tr').length, 3, '再点一次要展开回来')
   restoredState = null
 })
+
+test('无需本地权重的引擎：只显示无需下载的说明，不渲染权重来源与重装按钮', async () => {
+  seq += 1
+  root.render(React.createElement(StepModels, {
+    key: 'nw' + seq,
+    state: { id: 'cloud-tts', repoUrl: '' }, onChange: () => {},
+    probe: null, prep: null, onFixId: () => {},
+    noWeights: true,
+  }))
+  await settle()
+  assert.ok(has('该引擎不使用本地权重'), '缺少无需本地权重的说明')
+  assert.ok(!has('权重来源'), '无需权重时仍渲染权重来源框')
+  assert.strictEqual(buttons('从头重装本步').length, 0, '无需权重时不该出现删除权重目录的按钮')
+})
