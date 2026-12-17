@@ -223,6 +223,9 @@ function listModelFiles (root, id, rel) {
 // 名片没点名时才退到「目录里有没有非空文件」：那种情况平台说不出齐不齐，
 //   但至少能回答「有没有下过东西」，所以这里给 true/false，不给 null。
 function weightsOnDisk (root, id, rel, required) {
+  // 显式写 required: [] 表示这台引擎不使用本地权重（例如云端服务）：
+  //   没有文件要核对，直接判为已满足；没写 required 仍按目录内容推断。
+  if (Array.isArray(required) && required.length === 0) return true
   const dir = rel ? path.join(root, rel) : checkpointsAbsPath(root, id)
   if (!dir) return null
   const declared = Array.isArray(required) ? required.filter((f) => typeof f === 'string' && f) : []
@@ -293,6 +296,8 @@ function installState (root, id, deps = {}) {
       : failure ? `install-failed:${failure.code || 'ENV_FAILED'}`
         : rebuildPending ? 'rebuild-pending'
           : (venvSpawns ? 'venv-spawns' : 'venv-unusable')
+  const noLocalWeights = !!(manifest && manifest.models && Array.isArray(manifest.models.required)
+    && manifest.models.required.length === 0)
   const weights = hasClone
     ? weightsOnDisk(root, id, weightRel, manifest && manifest.models && manifest.models.required)
     : null
@@ -308,7 +313,8 @@ function installState (root, id, deps = {}) {
     models: {
       done: weights !== null,
       ready: weights,
-      why: weights === null ? 'unknown' : (weights ? 'present' : 'empty'),
+      no_local_weights: noLocalWeights,
+      why: weights === null ? 'unknown' : (noLocalWeights ? 'not-required' : (weights ? 'present' : 'empty')),
     },
     manifest: { done: manifestOk, why: manifestOk ? 'present' : 'missing' },
     verify: { done: verified, why: 'not-implemented' },

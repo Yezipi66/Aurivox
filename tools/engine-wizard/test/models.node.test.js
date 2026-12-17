@@ -90,8 +90,23 @@ test('ready:true ⇒ 文件齐了', () => {
   assert.ok(r.notes.some((n) => /齐全|全部存在|一个不少/.test(n)), r.notes.join(' | '))
 })
 
-test('ready:false ⇒ 缺了，如实说缺', () => {
-  // 名片说两个文件，磁盘上只放一个
+test('显式 models.required: [] ⇒ 无需本地权重，不说缺、也不说未知', () => {
+  const { id } = manifestOk([])
+  const r = describeModels(id, mkdtempModelsDir)
+  assert.strictEqual(r.ok, true, r.error)
+  assert.strictEqual(r.status.no_local_weights, true)
+  assert.strictEqual(r.status.ready, true)
+  assert.ok(r.notes.some((n) => /无需下载/.test(n)), r.notes.join(' | '))
+  assert.ok(!r.notes.some((n) => /状态未知|不完整|缺失/.test(n)), r.notes.join(' | '))
+  assert.strictEqual(r.manifest.items.length, 0, '无需权重时不该再有待补的清单项')
+
+  const gaps = explainMissingInfo({
+    runtime: {}, models: { required: [], no_local_weights: true },
+  })
+  assert.strictEqual(gaps.length, 0, '无需权重时不该报缺落点或清单')
+})
+
+test('ready:false ⇒ 缺了，如实说缺', () => {  // 名片说两个文件，磁盘上只放一个
   const { id } = manifestOk(['a.pt', 'b.pt'], { present: ['a.pt'] })
   const r = describeModels(id, mkdtempModelsDir)
   assert.strictEqual(r.status.ready, false, JSON.stringify(r.status))
