@@ -108,9 +108,10 @@ disagree.
 
 `EXTERNAL_TOOLS.json` inventories third-party command-line tools that Aurivox
 uses but does **not** redistribute — currently **FFmpeg** (`ffmpeg`/`ffprobe`).
-They are downloaded at deploy time by `tools/deploy/download_ffmpeg.py` from the
-upstream distributor (BtbN `win64-gpl` build; Aurivox is Windows-only). Because
-Aurivox does not redistribute these binaries:
+They are downloaded at deploy time by `tools/deploy/download_ffmpeg.py` into
+`vendor/ffmpeg/<platform>/` from the upstream distributor (BtbN `gpl` static
+builds for Windows x86_64, Linux x86_64 and Linux aarch64; macOS is not
+downloaded automatically). Because Aurivox does not redistribute these binaries:
 
 - the GPL license text and corresponding-source obligations travel with the
   upstream download and rest with those distributors, **not** with Aurivox — so

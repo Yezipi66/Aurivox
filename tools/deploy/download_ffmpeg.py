@@ -1,24 +1,31 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""为项目下载自带的 ffmpeg 与 ffprobe（仅 Windows，不动全局环境）。
+"""为项目下载自带的 ffmpeg 与 ffprobe（项目内安装，不改全局环境）。
 
 平台用 ffmpeg 把引擎的 WAV 转成 mp3/opus/aac/flac，训练流水线的 UVR5 步骤
 （pipeline/uvr5/webui.py）用 ffprobe 与 ffmpeg 探测、重整输入。脚本把静态构建
-解压到项目内的 vendor/ffmpeg/windows-x86_64/，不修改系统 PATH、环境变量与
-注册表。服务端优先用项目内这份，没有才退回 PATH 上的系统 ffmpeg；两者都没有时，
+解压到项目内的 vendor/ffmpeg/<platform>/，不修改系统 PATH、环境变量、包管理器
+或注册表。服务端优先用项目内这份，没有才退回 PATH 上的系统 ffmpeg；两者都没有时，
 非 WAV 的响应格式直接报错，不按 WAV 交付。
 
-同一目录还要放一份 FFmpeg 共享库（avcodec-*.dll 等）。torchaudio 2.9 起
+支持的平台：
+  windows-x86_64   BtbN win64-gpl 静态构建（zip）
+  linux-x86_64     BtbN linux64-gpl 静态构建（tar.xz）
+  linux-aarch64    BtbN linuxarm64-gpl 静态构建（tar.xz）
+macOS 暂不自动下载：需自行提供 ffmpeg / ffprobe，放到 PATH 或
+vendor/ffmpeg/darwin-<arch>/。
+
+Windows 上同一目录还要放一份 FFmpeg 共享库（avcodec-*.dll 等）。torchaudio 2.9 起
 load()/save() 经 torchcodec，而 torchcodec 在 Windows 上是动态链接 FFmpeg 的：
 只有静态 ffmpeg.exe 不够，缺这批 DLL 时引擎会在读参考音频那一步报
 `Could not load libtorchcodec`。静态 exe 与共享库互不影响：exe 不动，DLL 只被
-torchcodec 按需加载。
+torchcodec 按需加载。Linux 的静态构建不需要这批共享库。
 
 下载地址与许可分类以 THIRD_PARTY_LICENSES/EXTERNAL_TOOLS.json 为准，读不到该
 文件时用内置默认值。ffmpeg 不随发行包分发：GPL 文本与源码义务随这次下载走，
 落在上游分发者（BtbN）身上，不落在这个项目身上。
 
-用法：python download_ffmpeg.py [--check | --force] [--dest <项目根>]
+用法：python download_ffmpeg.py [--check [--require-local] | --force] [--dest <项目根>]
 """
 
 import argparse
@@ -29,26 +36,81 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import zipfile
 
-# 分发只面向 Windows，因此只有一个平台键，与 lib/audio/ffmpeg.js 的
-# vendoredFfmpegPath() 一致。
-PLATFORM_KEY = "windows-x86_64"
-MEMBERS = ["ffmpeg.exe", "ffprobe.exe"]
+WINDOWS_KEY = "windows-x86_64"
+
+# 内置默认下载地址（BtbN 的 gpl 静态构建）。EXTERNAL_TOOLS.json 里有条目时
+# 以那份为唯一事实来源。
+DEFAULT_URLS = {
+    WINDOWS_KEY: (
+        "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
+        "ffmpeg-master-latest-win64-gpl.zip"
+    ),
+    "linux-x86_64": (
+        "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
+        "ffmpeg-master-latest-linux64-gpl.tar.xz"
+    ),
+    "linux-aarch64": (
+        "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
+        "ffmpeg-master-latest-linuxarm64-gpl.tar.xz"
+    ),
+}
+
+MEMBERS = {
+    WINDOWS_KEY: ["ffmpeg.exe", "ffprobe.exe"],
+    "linux-x86_64": ["ffmpeg", "ffprobe"],
+    "linux-aarch64": ["ffmpeg", "ffprobe"],
+}
+
+ARCHIVE_SUFFIX = {
+    WINDOWS_KEY: ".zip",
+    "linux-x86_64": ".tar.xz",
+    "linux-aarch64": ".tar.xz",
+}
 
 # torchcodec 的 libtorchcodec_coreN.dll 直接导入这几族 FFmpeg 共享库。
 #   avdevice 不是必须的（coreN 不导入它），这里只列必需项。
 SHARED_REQUIRED = ("avcodec-", "avfilter-", "avformat-", "avutil-",
                    "swresample-", "swscale-")
 
-# 内置默认下载地址（BtbN 的 win64-gpl 静态构建）。EXTERNAL_TOOLS.json 里有条目时
-# 以那份为唯一事实来源。共享库地址默认由它派生：同一个 release 的 -shared 包。
-DEFAULT_URL = (
-    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
-    "ffmpeg-master-latest-win64-gpl.zip"
-)
+
+def _norm_machine(machine=None):
+    m = (machine if machine is not None else platform.machine() or "").strip().lower()
+    if m in ("x86_64", "amd64", "x64"):
+        return "x86_64"
+    if m in ("aarch64", "arm64"):
+        return "aarch64"
+    return m
+
+
+def detect_platform_key(system=None, machine=None):
+    """把系统与架构映射为 vendor/ffmpeg/<key> 的目录名；不支持时返回 None。"""
+    sys_name = (system if system is not None else platform.system()).strip().lower()
+    mach = _norm_machine(machine)
+    if sys_name == "windows" and mach == "x86_64":
+        return WINDOWS_KEY
+    if sys_name == "linux" and mach in ("x86_64", "aarch64"):
+        return "linux-" + mach
+    return None
+
+
+def unsupported_message():
+    sys_name = platform.system()
+    mach = platform.machine()
+    if sys_name.strip().lower() == "darwin":
+        return (
+            f"[ffmpeg] macOS ({mach}) is not supported by the automatic downloader. "
+            "Provide ffmpeg/ffprobe on PATH or place them in "
+            "vendor/ffmpeg/darwin-arm64/ or vendor/ffmpeg/darwin-x86_64/."
+        )
+    return (
+        f"[ffmpeg] unsupported platform: {sys_name} {mach}. "
+        f"Supported: {', '.join(MEMBERS)}."
+    )
 
 
 def project_root(dest):
@@ -87,29 +149,29 @@ def distribution_sources(root):
     return {}
 
 
-def source_url(root):
-    """从 EXTERNAL_TOOLS.json 读 Windows 静态包地址，读不到时用 DEFAULT_URL。"""
-    return distribution_sources(root).get(PLATFORM_KEY) or DEFAULT_URL
+def source_url(root, key):
+    """从 EXTERNAL_TOOLS.json 读指定平台的静态包地址，读不到时用内置默认值。"""
+    return distribution_sources(root).get(key) or DEFAULT_URLS[key]
 
 
 def shared_url(root):
-    """共享库压缩包地址：优先读 windows-x86_64-shared，否则由静态地址派生。
+    """Windows 共享库压缩包地址：优先读 windows-x86_64-shared，否则由静态地址派生。
 
     派生规则写在名字上：同一个 BtbN release 里 `-gpl.zip` 与 `-gpl-shared.zip`
     是同一份构建，静态 exe 与共享库的版本因此天然对齐。
     """
-    explicit = distribution_sources(root).get(PLATFORM_KEY + "-shared")
+    explicit = distribution_sources(root).get(WINDOWS_KEY + "-shared")
     if explicit:
         return explicit
-    return source_url(root)[:-4] + "-shared.zip"
+    return source_url(root, WINDOWS_KEY)[:-4] + "-shared.zip"
 
 
-def platform_dir(root):
-    return os.path.join(root, "vendor", "ffmpeg", PLATFORM_KEY)
+def platform_dir(root, key):
+    return os.path.join(root, "vendor", "ffmpeg", key)
 
 
-def target_path(root, member_basename):
-    return os.path.join(platform_dir(root), member_basename)
+def target_path(root, key, member_basename):
+    return os.path.join(platform_dir(root, key), member_basename)
 
 
 def is_runnable(binary):
@@ -174,25 +236,40 @@ def _make_executable(dest_binary):
 
 
 def _extract_members(archive, member_basenames, dest_dir):
-    """把压缩包里指定的可执行文件解压到 dest_dir。
+    """把压缩包（zip 或 tar.xz）里指定的可执行文件解压到 dest_dir。
 
     压缩包里没有的成员会告警，解压结果里就没有它。
     """
     os.makedirs(dest_dir, exist_ok=True)
     wanted = set(member_basenames)
     found = []
-    with zipfile.ZipFile(archive) as zf:
-        for name in zf.namelist():
-            if name.endswith("/"):
-                continue
-            base = os.path.basename(name)
-            if base in wanted:
-                dest_binary = os.path.join(dest_dir, base)
-                with zf.open(name) as sfh, open(dest_binary, "wb") as dfh:
-                    shutil.copyfileobj(sfh, dfh)
-                _make_executable(dest_binary)
-                found.append(base)
-                wanted.discard(base)
+
+    def _copy(src_fh, base):
+        dest_binary = os.path.join(dest_dir, base)
+        with src_fh, open(dest_binary, "wb") as dfh:
+            shutil.copyfileobj(src_fh, dfh)
+        _make_executable(dest_binary)
+        found.append(base)
+        wanted.discard(base)
+
+    if archive.lower().endswith(".zip"):
+        with zipfile.ZipFile(archive) as zf:
+            for name in zf.namelist():
+                if name.endswith("/"):
+                    continue
+                base = os.path.basename(name)
+                if base in wanted:
+                    _copy(zf.open(name), base)
+    else:
+        with tarfile.open(archive, "r:*") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                base = os.path.basename(member.name)
+                if base in wanted:
+                    src = tf.extractfile(member)
+                    if src is not None:
+                        _copy(src, base)
     if wanted:
         print(f"[ffmpeg] WARNING: not found inside archive: {', '.join(sorted(wanted))}",
               file=sys.stderr)
@@ -233,7 +310,7 @@ def _extract_shared_libs(archive, dest_dir):
 
 def provision_shared(root, force=False):
     """把 torchcodec 需要的共享库补进 vendor 目录；已经齐了就跳过。"""
-    dest_dir = platform_dir(root)
+    dest_dir = platform_dir(root, WINDOWS_KEY)
     if not force and shared_libs_ok(dest_dir):
         print(f"[ffmpeg] shared libraries already present in {dest_dir}")
         return dest_dir
@@ -256,81 +333,96 @@ def provision_shared(root, force=False):
     return dest_dir
 
 
-def provision(root, force):
+def provision(root, force=False, key=None):
     """把 ffmpeg 与 ffprobe 装到 root 下，返回安装目录。
 
     已经装好且能跑的两个文件会被跳过，除非 force 为真。
     解压出来的二进制跑不起来时抛 RuntimeError。
     """
-    dest_dir = platform_dir(root)
-    missing = [m for m in MEMBERS if force or not is_runnable(target_path(root, m))]
+    key = key or detect_platform_key()
+    if key is None:
+        raise RuntimeError(unsupported_message())
+    members = MEMBERS[key]
+    dest_dir = platform_dir(root, key)
+    missing = [m for m in members if force or not is_runnable(target_path(root, key, m))]
     if missing:
-        url = source_url(root)
+        url = source_url(root, key)
         tmpdir = tempfile.mkdtemp(prefix="ffmpeg-dl-")
         try:
-            archive = os.path.join(tmpdir, "ffmpeg-archive.zip")
+            archive = os.path.join(tmpdir, "ffmpeg-archive" + ARCHIVE_SUFFIX[key])
             _download(url, archive)
             print(f"[ffmpeg] extracting {', '.join(missing)} -> {dest_dir}")
             _extract_members(archive, missing, dest_dir)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
-        not_runnable = [m for m in MEMBERS if not is_runnable(target_path(root, m))]
+        not_runnable = [m for m in members if not is_runnable(target_path(root, key, m))]
         if not_runnable:
             raise RuntimeError(f"extracted binaries are not runnable: {', '.join(not_runnable)}")
-        print(f"[ffmpeg] OK: {', '.join(MEMBERS)} in {dest_dir}")
+        print(f"[ffmpeg] OK: {', '.join(members)} in {dest_dir}")
     else:
-        print(f"[ffmpeg] already present and runnable: {', '.join(MEMBERS)} in {dest_dir}")
+        print(f"[ffmpeg] already present and runnable: {', '.join(members)} in {dest_dir}")
 
-    # 共享库与静态 exe 是两件事：exe 已在也要补，否则 torchaudio 2.9+ 的
-    #   torchcodec 起不来。下载失败只告警：平台的转码能力不依赖这批 DLL，
-    #   不该因为它连 ffmpeg 都装不上。
-    try:
-        provision_shared(root, force)
-    except Exception as e:
-        print(f"[ffmpeg] WARNING: shared FFmpeg libraries were not installed: {e}",
-              file=sys.stderr)
-        print("[ffmpeg] torchaudio 2.9+ needs them for torchcodec; engine audio decoding may fail.",
-              file=sys.stderr)
+    # 共享库与静态 exe 是两件事，且只有 Windows 需要：exe 已在也要补，
+    #   否则 torchaudio 2.9+ 的 torchcodec 起不来。下载失败只告警：
+    #   平台的转码能力不依赖这批 DLL，不该因为它连 ffmpeg 都装不上。
+    if key == WINDOWS_KEY:
+        try:
+            provision_shared(root, force)
+        except Exception as e:
+            print(f"[ffmpeg] WARNING: shared FFmpeg libraries were not installed: {e}",
+                  file=sys.stderr)
+            print("[ffmpeg] torchaudio 2.9+ needs them for torchcodec; engine audio decoding may fail.",
+                  file=sys.stderr)
     return dest_dir
+
+
+def check(root, key, require_local=False):
+    """打印状态并返回退出码。
+
+    require_local 为真时只认项目内副本（bootstrap 安装后核对用）：系统 PATH 上有
+    同名程序不算通过，否则「没装进项目」会被系统副本掩盖。
+    """
+    print(f"[ffmpeg] platform     : {key}")
+    overall = True
+    for m in MEMBERS[key]:
+        dest = target_path(root, key, m)
+        local_ok = is_runnable(dest)
+        print(f"[ffmpeg] project-local: {m:<12} {'present' if local_ok else 'absent'} ({dest})")
+        sys_ok = is_runnable(shutil.which(os.path.splitext(m)[0]))
+        print(f"[ffmpeg] system PATH  : {m:<12} {'present' if sys_ok else 'absent'}")
+        overall = overall and (local_ok if require_local else (local_ok or sys_ok))
+    if key == WINDOWS_KEY:
+        shared_ok = shared_libs_ok(platform_dir(root, key))
+        print(f"[ffmpeg] shared libs  : {'present' if shared_ok else 'absent'} ({platform_dir(root, key)})")
+        if not shared_ok:
+            print("[ffmpeg] note: torchaudio 2.9+ needs the shared libraries for torchcodec.",
+                  file=sys.stderr)
+    return 0 if overall else 1
 
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Provision a project-local ffmpeg + ffprobe on Windows (no global changes).")
+        description="Provision a project-local ffmpeg + ffprobe (no global changes).")
     ap.add_argument("--dest", default=None, help="Project root (default: auto-detected).")
     ap.add_argument("--force", action="store_true", help="Re-download even if already present.")
     ap.add_argument("--check", action="store_true", help="Report status only; download nothing.")
+    ap.add_argument("--require-local", action="store_true",
+                    help="With --check: only the project-local copy counts as present.")
     args = ap.parse_args()
 
-    if platform.system().lower() != "windows":
-        print(f"[ffmpeg] unsupported platform: {platform.system()} (Aurivox is Windows-only).",
-              file=sys.stderr)
-        print("[ffmpeg] install ffmpeg + ffprobe manually and ensure they are on PATH.",
-              file=sys.stderr)
+    key = detect_platform_key()
+    if key is None:
+        print(unsupported_message(), file=sys.stderr)
         return 2
 
     root = project_root(args.dest)
 
     if args.check:
-        print(f"[ffmpeg] platform     : {PLATFORM_KEY}")
-        overall = True
-        for m in MEMBERS:
-            dest = target_path(root, m)
-            local_ok = is_runnable(dest)
-            print(f"[ffmpeg] project-local: {m:<12} {'present' if local_ok else 'absent'} ({dest})")
-            sys_ok = is_runnable(shutil.which(os.path.splitext(m)[0]))
-            print(f"[ffmpeg] system PATH  : {m:<12} {'present' if sys_ok else 'absent'}")
-            overall = overall and (local_ok or sys_ok)
-        shared_ok = shared_libs_ok(platform_dir(root))
-        print(f"[ffmpeg] shared libs  : {'present' if shared_ok else 'absent'} ({platform_dir(root)})")
-        if not shared_ok:
-            print("[ffmpeg] note: torchaudio 2.9+ needs the shared libraries for torchcodec.",
-                  file=sys.stderr)
-        return 0 if overall else 1
+        return check(root, key, require_local=args.require_local)
 
     try:
-        provision(root, args.force)
+        provision(root, args.force, key)
         return 0
     except Exception as e:
         print(f"[ffmpeg] provisioning failed: {e}", file=sys.stderr)

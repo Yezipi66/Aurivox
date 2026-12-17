@@ -1,6 +1,6 @@
 # Aurivox 使用指南（最终用户与 FAQ）
 
-> 最后核对：2026-12-16
+> 最后核对：2026-12-18
 >
 > 适用对象：在本地或受控内网部署、使用 Aurivox 工作台与 OpenAI 兼容接口的最终用户及运维人员。
 > 产品名称为 **Aurivox**，定位为本地优先、全平台兼容、引擎无关的 TTS 基础平台：以 `engines/<id>/manifest.json` 名片接入本地/远程引擎，提供统一推理合成、试听与参考对比、音色资产、配方、逐字读音校对、五步引擎接入向导、可选 Flow 画布与 OpenAI 兼容 API。GPT-SoVITS 是内置引擎之一；当前训练线只支持 GPT-SoVITS，其他引擎的训练/微调功能尚未实现。
@@ -42,7 +42,7 @@
 
 ### 3.2 跨平台脚本与部署选项
 
-- macOS / Linux 首次部署使用 `bash tools/deploy/bootstrap.sh`，其内部调用同一份 `tools/deploy/bootstrap.js`；Windows 可直接运行 `tools\deploy\bootstrap.bat` 绕过部署向导。脚本运行需要 PATH 上有 `node`。`download_ffmpeg.py` 仅支持 Windows，macOS / Linux 需自行提供 ffmpeg / ffprobe（放入 PATH，或参考 `lib/audio/ffmpeg.js` 放入 `vendor/ffmpeg/<平台>/`）。
+- macOS / Linux 首次部署使用 `bash tools/deploy/bootstrap.sh`，其内部调用同一份 `tools/deploy/bootstrap.js`；Windows 可直接运行 `tools\deploy\bootstrap.bat` 绕过部署向导。脚本运行需要 PATH 上有 `node`。`download_ffmpeg.py` 支持 Windows x86_64 与 Linux x86_64 / aarch64，会把静态构建装入项目内 `vendor/ffmpeg/<平台>/`，不改系统 PATH 或安装全局软件；macOS 暂不自动下载，需自行提供 ffmpeg / ffprobe（放入 PATH，或参考 `lib/audio/ffmpeg.js` 放入 `vendor/ffmpeg/<平台>/`）。
 - 常用部署选项：
 
 ```bat
@@ -70,7 +70,7 @@ venv\Scripts\python.exe tools\deploy\download_models.py --set core,asr --mirror
 venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --check
 ```
 
-  macOS / Linux 将 `venv\Scripts\python.exe` 换成 `venv/bin/python`。`download_models.py` 支持 `--set`（分组如 `core`、`asr`、`funasr`、`g2pw`、`langdetect`、`alt_v2`、`alt_v2proplus`、`uvr5_hp`、`uvr5_deecho`、`uvr5_mdx`、`uvr5_roformer`、`all`、`default`，逗号分隔）、`--wizard`、`--check`、`--mirror`、`--jobs`、`--force`；负责 GPT-SoVITS 与训练线共用模型。其它引擎权重按各自名片声明的路径、接入向导第 3 步或 `tools/engine-checkpoints.cjs` 查询与获取。`download_ffmpeg.py` 支持 `--check` 与 `--force`。
+  macOS / Linux 将 `venv\Scripts\python.exe` 换成 `venv/bin/python`。`download_models.py` 支持 `--set`（分组如 `core`、`asr`、`funasr`、`g2pw`、`langdetect`、`alt_v2`、`alt_v2proplus`、`uvr5_hp`、`uvr5_deecho`、`uvr5_mdx`、`uvr5_roformer`、`all`、`default`，逗号分隔）、`--wizard`、`--check`、`--mirror`、`--jobs`、`--force`；负责 GPT-SoVITS 与训练线共用模型。其它引擎权重按各自名片声明的路径、接入向导第 3 步或 `tools/engine-checkpoints.cjs` 查询与获取。`download_ffmpeg.py` 支持 `--check`、`--require-local`（只认项目内副本，供部署后核对）与 `--force`。
 
 ### 3.3 启动、停止、端口与日志
 ```text
@@ -243,19 +243,20 @@ Tune 页仅在当前引擎名片 `capabilities.supports_finetune` 为 true 时�
 
 ### Q7. 需要 ffmpeg 吗?
 
-看用途。ffmpeg 不随包分发；部署向导默认勾选在 Windows 下载项目内副本到 `vendor/ffmpeg/windows-x86_64/`，broker 优先使用项目内副本，其次才回退系统 PATH 上的 ffmpeg。以下场景需要 ffmpeg / ffprobe：
+看用途。ffmpeg 不随包分发；部署脚本会在 Windows 与 Linux 上把项目内副本装到 `vendor/ffmpeg/<平台>/`（Windows 由部署向导勾选，Linux 由 `bootstrap.sh` 安装；均不修改系统环境），broker 优先使用项目内副本，其次才回退系统 PATH 上的 ffmpeg。以下场景需要 ffmpeg / ffprobe：
 
 1. `/v1/audio/speech` 请求 `response_format` 为 `mp3`、`opus`、`aac`、`flac`：引擎只输出 WAV，非 WAV 格式由 broker 调用 ffmpeg 转码；未安装 ffmpeg 时请求直接返回 400（`code: ffmpeg_unavailable`），不会静默降级为 WAV，转码失败返回 500（`code: transcode_failed`）。`response_format: "wav"` 与流式 `wav` / `ogg` 不需要 ffmpeg。训练线的人声提取（UVR5）依赖 ffmpeg / ffprobe；训练素材中无法直接读取的压缩格式（如 mp3、m4a、aac）也由 ffmpeg 兜底解码，缺失时会跳过并计入失败统计。
 
-检查与安装（Windows 项目内副本）：
+检查与安装（项目内副本）：
 
 ```bat
 venv\Scripts\python.exe tools\deploy\download_ffmpeg.py
 venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --check
+venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --check --require-local
 venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --force
 ```
 
-`download_ffmpeg.py` 仅支持 Windows；macOS / Linux 需自行安装 ffmpeg 与 ffprobe 到 PATH（或放入 `vendor/ffmpeg/<平台>/`）。顶栏未找到 ffmpeg 时显示 `no ffmpeg`，`GET /api/health` 的 `ffmpeg_available` 同时反映该状态。
+Linux 上使用 `venv/bin/python` 执行同一脚本（支持 x86_64 与 aarch64）。`download_ffmpeg.py` 支持的平台为 Windows x86_64、Linux x86_64 / aarch64；macOS 暂不自动下载，需自行安装 ffmpeg 与 ffprobe 到 PATH（或放入 `vendor/ffmpeg/<平台>/`）。`--check` 会同时报告项目内副本与系统 PATH 的状态；`--require-local` 只认项目内副本，系统 PATH 上恰好有 ffmpeg 不会掩盖未安装进项目。顶栏未找到 ffmpeg 时显示 `no ffmpeg`，`GET /api/health` 的 `ffmpeg_available` 同时反映该状态。
 
 ### Q8. 流式接口怎么用? 为什么只有 wav 或 ogg?
 
@@ -293,6 +294,6 @@ venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --force
 1. 运行环境：平台不限定操作系统或显卡厂商；Windows / Linux / macOS 均提供启动脚本与路径推导，`install-torch.js` 支持 CUDA / XPU / ROCm / CPU 构建（macOS 使用 CPU 构建 + MPS，Windows 上的 AMD 设备自动落 CPU 构建，ROCm 官方 wheel 仅提供 Linux 版本）。自动化测试在 Windows 与 Ubuntu 上运行；macOS 与部分引擎组合尚未完成真机全量回归，可能出现平台差异。
 2. 训练线（UVR5 人声提取、S1 / S2 微调、发布与精修）当前只支持 GPT-SoVITS 引擎，Python 使用 `engines/gpt-sovits/.venv`，其他引擎的训练/微调功能尚未实现；Tune 页仅在当前引擎名片声明 `supports_finetune: true` 时显示。上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证：无 CUDA 时微调仅能在显式确认后以极慢速度尝试，UVR5 可能不可用；微调建议显存 ≥ 8 GB，≤ 4 GB 有 OOM 风险，MDX-Net 默认参数按 4 GB 显存设计。
 3. 引擎接入依赖本机数据：`engines/<id>/` 下的上游源码、`.venv`、权重与下载记录多属本机安装数据，通常不进入版本库；换机或重装后需通过接入向导或引擎说明重新安装环境与获取权重。安装路径建议使用纯英文、无空格路径；非 ASCII 路径仅告警不拒绝，部分 Windows 配置下仍可能导致 Python / ffmpeg 启动失败。
-4. 流式输出仅支持 `wav` / `ogg`，与其它 `response_format` 互斥；非 WAV 输出与 UVR5、非 WAV 素材解码依赖 ffmpeg，`download_ffmpeg.py` 仅支持 Windows，macOS / Linux 需自行提供系统 ffmpeg / ffprobe。`cli` 形态引擎暂不支持分块流式。
+4. 流式输出仅支持 `wav` / `ogg`，与其它 `response_format` 互斥；非 WAV 输出与 UVR5、非 WAV 素材解码依赖 ffmpeg。`download_ffmpeg.py` 支持 Windows 与 Linux 项目内安装，macOS 需自行提供系统 ffmpeg / ffprobe。`cli` 形态引擎暂不支持分块流式。
 5. Flow 为可选功能，默认关闭：设置 `FLOWGRAPH_ENABLED=1` 启用画布路由与 Flow 页签，设置 `FLOW_ENABLED=1` 启用 Flow 工作流 API（`/api/flow/*`）；画布中的引擎节点需显式提供 `engine_id`，平台不代为选择默认引擎。
 6. 平台合成请求由全局生成锁串行处理，多个请求按队列依次执行；排队超过 `AURIVOX_MAX_QUEUE`（默认 32）返回 503 与 `Retry-After`（`AURIVOX_RETRY_AFTER` 默认 3 秒）。模型留驻与参考音频缓存减少重复加载，但不并行执行多个合成请求。ONNX 系引擎的推理设备由运行时（Execution Provider）决定，平台的设备注入只覆盖 torch 引擎；XPU / ROCm 环境下 onnxruntime 仍安装 CPU 版本，相关 ONNX 步骤（如 MDX-Net 人声分离、g2pW 多音字消歧）不会获得 GPU 加速。

@@ -293,7 +293,7 @@ async function main () {
     raw('  模型        跳过（--venv-only）')
   } else {
     raw('  torch       ' + (PLATFORM_ONLY ? '跳过（--platform-only）' : '委托 tools/cli/install-torch.js'))
-    raw('  ffmpeg      ' + (SEL_FFMPEG === '0' ? '跳过（向导没选）' : fs.existsSync(path.join(SCRIPT_DIR, 'download_ffmpeg.py')) ? '下载' : '缺失：download_ffmpeg.py 不存在'))
+    raw('  ffmpeg      ' + (SEL_FFMPEG === '0' ? '跳过（向导没选）' : fs.existsSync(path.join(SCRIPT_DIR, 'download_ffmpeg.py')) ? '下载到项目内 vendor/ffmpeg/（按平台）' : '缺失：download_ffmpeg.py 不存在'))
     raw('  npm         ' + (npmCliOk ? 'node + npm-cli.js（不走 npm.cmd）'
       : fs.existsSync(path.join(ROOT, 'package.json')) ? '⚠️ 自带 npm 不在 → 退回 PATH 上的 npm' : '缺失：package.json 不存在'))
     raw('  模型        ' + (SEL_MODELS === null ? '没有旁白文件 → 看有没有终端' : SEL_MODELS === '' ? '向导没选 → 跳过' : '下：' + SEL_MODELS))
@@ -490,19 +490,21 @@ async function main () {
   }
 
   // 4b. ffmpeg + ffprobe（项目内，不动全局）。UVR5 人声分离（pipeline/uvr5/webui.py）与后端的音频转码
-  // 都要 ffmpeg/ffprobe。download_ffmpeg.py 把静态构建取进 vendor\ffmpeg\<platform>\（幂等：已能跑就跳过）。
+  // 都要 ffmpeg/ffprobe。download_ffmpeg.py 把静态构建取进 vendor/ffmpeg/<platform>/（幂等：已能跑就跳过）。
+  // Windows 与 Linux 都由这份脚本装到项目内；macOS 暂不支持自动下载，会以非零退出并说明。
   // 这里失败非致命，后端会退到系统 ffmpeg / WAV，但人声分离没有它就不行，所以要在小结里把状态说出来。
+  // 安装后的核对带 --require-local：只认项目内副本，系统 PATH 上恰好有 ffmpeg 不能掩盖没装进项目。
   let FFMPEG_OK = false
   const ffScript = path.join(SCRIPT_DIR, 'download_ffmpeg.py')
   if (SEL_FFMPEG === '0') {
     Info('ffmpeg/ffprobe download skipped (not selected in the deploy wizard).')
   } else if (fs.existsSync(ffScript)) {
     Info('provisioning ffmpeg + ffprobe (project-local) ...')
-    runNative(VENV_PY, [ffScript])
-    const c = runNative(VENV_PY, [ffScript, '--check'], { capture: true })
+    runNative(VENV_PY, [ffScript, '--dest', ROOT])
+    const c = runNative(VENV_PY, [ffScript, '--check', '--require-local', '--dest', ROOT], { capture: true })
     if (c.out) raw(c.out.trim())
-    if (c.rc === 0) { FFMPEG_OK = true; Ok('ffmpeg/ffprobe ready.') }
-    else Warn('ffmpeg/ffprobe NOT available — UVR5 vocal separation will fail until installed.')
+    if (c.rc === 0) { FFMPEG_OK = true; Ok('ffmpeg/ffprobe ready (project-local).') }
+    else Warn('project-local ffmpeg/ffprobe NOT ready — transcode and UVR5 will fall back to system ffmpeg or fail.')
   } else {
     Warn(`download_ffmpeg.py not found: ${ffScript}`)
   }
@@ -689,10 +691,10 @@ async function main () {
     raw('           或先设置 TTS_NO_UV=1 再重试。')
   }
   if (FFMPEG_OK) {
-    Ok('  ffmpeg/ffprobe      : OK')
+    Ok('  ffmpeg/ffprobe      : OK (project-local)')
   } else {
     raw('  ffmpeg/ffprobe      : MISSING  <== 人声分离(UVR5)需要它!')
-    raw(`     修复: ${pyRel} tools\\deploy\\download_ffmpeg.py`)
+    raw(`     修复: ${pyRel} ${path.relative(ROOT, ffScript)}`)
   }
   if (NODE_OK) {
     Ok('  后端 node 依赖        : OK (npm ci)')
