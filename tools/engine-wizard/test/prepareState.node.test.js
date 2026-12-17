@@ -22,7 +22,7 @@ function load () {
   return mod.exports
 }
 
-const { cloneDone, canUndoClone } = load()
+const { cloneDone, canUndoClone, localDirState } = load()
 
 test('完成状态只认当前目录名：facts 是另一台引擎时不算完成', () => {
   const facts = { prepare: true }
@@ -46,6 +46,15 @@ test('撤销克隆只对本次克隆出来的那台出现', () => {
 
 test('复用已有目录不是克隆：不出现撤销按钮，免得删掉一台已接入的引擎', () => {
   assert.equal(canUndoClone({ ok: true, id: 'piper', reused: true }, 'piper'), false)
+})
+
+test('本地目录来源按 install-state 的 prepare 判就绪，不要求仓库链接', () => {
+  assert.equal(localDirState({ facts: {}, factsId: null, id: '' }), 'no-id')
+  assert.equal(localDirState({ facts: {}, factsId: 'local-tts', id: 'local-tts' }), 'checking')
+  assert.equal(localDirState({ facts: { prepare: false }, factsId: 'local-tts', id: 'local-tts' }), 'not-ready')
+  assert.equal(localDirState({ facts: { prepare: true }, factsId: 'local-tts', id: 'local-tts' }), 'ready')
+  assert.equal(localDirState({ facts: { prepare: true }, factsId: 'other', id: 'local-tts' }), 'checking',
+    'facts 属于另一台引擎时不能当成本地目录已就绪')
 })
 
 test('第 1 步确实接了这两个判定，不是另写一份条件', () => {

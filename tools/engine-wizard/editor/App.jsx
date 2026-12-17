@@ -402,6 +402,7 @@ export default function App () {
                   // 来不及看到「已克隆」的确认，界面会与刚发生的操作脱节。
                 }}
                 onNext={() => setPage('env')}
+                onReload={() => { reloadFacts(wz.id); reloadDirs() }}
                 // 撤销克隆 ⇒ 目录没了 ⇒ 重新判完成状态（facts.prepare 变 false，
                 // 「已克隆」区收起，回到命令区）。不跳页：第 1 步撤销后留在第 1 步重来。
                 onUndone={(id) => reloadFacts(id)}

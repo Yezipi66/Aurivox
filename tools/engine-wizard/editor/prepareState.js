@@ -41,3 +41,14 @@ export function canUndoClone (cloneRes, curId) {
   if (!cloneRes.id || !curId) return false
   return cloneRes.id === curId
 }
+
+/**
+ * 本地目录来源（不克隆上游仓库）的状态：
+ *   no-id 还没选目录；checking 正在等 install-state；ready 目录有内容；
+ *   not-ready 目录不存在或为空。
+ */
+export function localDirState ({ facts, factsId, id } = {}) {
+  if (!id) return 'no-id'
+  if (!facts || factsId !== id || facts.prepare === undefined) return 'checking'
+  return cloneDone({ facts, factsId, curId: id }) ? 'ready' : 'not-ready'
+}

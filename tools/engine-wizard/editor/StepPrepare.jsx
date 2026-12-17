@@ -9,6 +9,7 @@ import { UndoClone } from './UndoClone'
 import { folderName } from './folderName'
 import { cloneDone, canUndoClone } from './prepareState'
 import { postJson } from './postJson'
+import PrepareLocal from './PrepareLocal'
 
 /** 从链接里推断项目名：目录名留空时做灰字预览；真正的 id 来自 resolve 端点。 */
 /** 后端错误的双语文案表：键名 = 后端 code；新增错误时先放 core，再来这里加两行。 */
@@ -98,8 +99,9 @@ function licenseText (meta, t) {
   return '—'
 }
 
-export default function StepPrepare ({ state, facts, factsId, onChange, onDone, onNext, prep, onPrep, onUndone, engineDirs }) {
+export default function StepPrepare ({ state, facts, factsId, onChange, onDone, onNext, prep, onPrep, onReload, onUndone, engineDirs }) {
   const { t } = useT()
+  const [sourceMode, setSourceMode] = React.useState(() => (state.id && !state.url ? 'local' : 'repo'))
   const [url, setUrl] = React.useState(state.url || '')
   // 目录名留空 = 跟随链接：框里显示的是链接推出来的灰字，换链接名字就跟着换。
   //   手写、或在下拉里选一台已有引擎，才把这个值固定下来（固定是可见的：框里有字）。
@@ -423,7 +425,22 @@ export default function StepPrepare ({ state, facts, factsId, onChange, onDone, 
          display:flex / flexDirection:column / gap:8
        不再套 .preflight、不再套 .form-narrow、不再套任何盒子。 */
     <div className="wz-stack">
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <button type="button" className={`btn btn-sm${sourceMode === 'repo' ? ' btn-primary' : ''}`}
+          onClick={() => setSourceMode('repo')}>
+          {t('GitHub repository', 'GitHub 仓库')}
+        </button>
+        <button type="button" className={`btn btn-sm${sourceMode === 'local' ? ' btn-primary' : ''}`}
+          onClick={() => setSourceMode('local')}>
+          {t('Local directory', '本地目录')}
+        </button>
+      </div>
 
+      {sourceMode === 'local' ? (
+        <PrepareLocal state={state} facts={facts} factsId={factsId} engineDirs={engineDirs}
+          onChange={onChange} onNext={onNext} onReload={onReload} />
+      ) : (
+        <>
       {/* 两个输入框，一行。
           目录名留空 = 取仓库根最后一段（tree/main 会被剥掉），框里以灰字显示。
           读取由三处触发，走的是同一条 readRepo：失焦离开链接框（等价于点一次读取）、
@@ -764,6 +781,8 @@ export default function StepPrepare ({ state, facts, factsId, onChange, onDone, 
             <div key={i}>{typeof n === 'string' ? n : String(n)}</div>
           ))}
         </div>
+      )}
+        </>
       )}
     </div>
   )
