@@ -338,7 +338,8 @@ async function main () {
   let idx = 0
   for (const e of ENGINES) {
     idx += 1
-    Log(`[2/2] 引擎 ${idx}/${total}: ${e.Id} on port ${e.Port} ...`, 'Green')
+    const where = e.Stdio ? '(stdio)' : `on port ${e.Port}`
+    Log(`[2/2] 引擎 ${idx}/${total}: ${e.Id} ${where} ...`, 'Green')
     if (e.Skip) { Log(`      跳过这一台：${e.SkipReason}。其余照常。`, 'Red'); continue }
     if (!e.Launchable) { Log('      这台由作者自己起，平台只替它守住端口。', 'Yellow'); continue }
     if (e.Stdio) {
