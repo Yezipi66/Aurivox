@@ -209,7 +209,7 @@ async function main () {
   const distAssets = path.join(webDir, 'dist', 'assets')
 
   if (!fs.existsSync(distIdx) || !fs.existsSync(distAssets)) {
-    Log('[build] web\\dist missing -> attempting fallback build (needs bundled node).', 'Yellow')
+    Log(`[build] ${path.join('web', 'dist')} missing -> attempting fallback build (needs bundled node).`, 'Yellow')
     if (DRY) {
       Log('        (--dry-run：跳过构建)', 'DarkGray')
     } else {
@@ -222,7 +222,7 @@ async function main () {
       else Log('[build][WARN] fallback build failed (exit ' + r.status + ').', 'Red')
     }
   } else {
-    Log('[build] web\\dist present (shipped pre-built). Skip build.', 'Green')
+    Log(`[build] ${path.join('web', 'dist')} present (shipped pre-built). Skip build.`, 'Green')
   }
 
   // 3. 先把所有端口定下来，再启动任何东西
@@ -325,7 +325,7 @@ async function main () {
     if (await P.httpReady(backendUrl, 2000)) { ready = true; break }
   }
   if (ready) Log('      Backend ready [OK]. Opening browser.', 'Green')
-  else Log(`      [WARN] Backend not ready in ${BACKEND_WAIT}s. Opening browser anyway. See logs\\backend*.log.`, 'Yellow')
+  else Log(`      [WARN] Backend not ready in ${BACKEND_WAIT}s. Opening browser anyway. See ${path.join('logs', 'backend*.log')}.`, 'Yellow')
   P.openUrl(backendUrl)
 
   // 引擎自己的活动配置（tts_infer.yaml）由引擎自己自检自修：那是 lib/inference/config_repair.py 的活，
@@ -384,19 +384,20 @@ async function main () {
       // 启动脚本不等引擎加载完：它起完就走。判断这台引擎上没上线的是后端：/api/engines 与 /api/health
       // 会去请求下面这个地址。冷启动几十秒很正常，那段时间里显示成不在线不是故障。
       Log(`      上线检查地址 ${plan.ready_url}；冷启动预算 ${Math.round((plan.ready_timeout_ms || 0) / 1000)} 秒（本脚本不等它，看后端 /api/health）。`, 'DarkGray')
-      Log(`      加载进度看 logs\\${e.Id}.log / logs\\${e.Id}.err.log`, 'DarkGray')
+      Log(`      加载进度看 ${path.join('logs', `${e.Id}.log`)} / ${path.join('logs', `${e.Id}.err.log`)}`, 'DarkGray')
     }
   }
 
   // 6. 收尾
   Log('========================================', 'Cyan')
   Log(`  UI      : http://127.0.0.1:${backendPortFinal}  opened in browser`, 'Yellow')
-  Log(`  Backend : http://127.0.0.1:${backendPortFinal}  logs\\backend.log`, 'DarkGray')
+  Log(`  Backend : http://127.0.0.1:${backendPortFinal}  ${path.join('logs', 'backend.log')}`, 'DarkGray')
   for (const e of ENGINES) {
     if (e.Skip) Log(`  Engine  : ${e.Id.padEnd(14)} 没起（${e.SkipReason}）`, 'Red')
     else if (!e.Launchable) Log(`  Engine  : ${e.Id.padEnd(14)} http://${e.EHost}:${e.Port}  由作者自己起`, 'Yellow')
+    else if (e.Stdio) Log(`  Engine  : ${e.Id.padEnd(14)} stdio（按需启动，不占端口）`, 'DarkGray')
     else if (!e.Preload && e.Action !== 'own') Log(`  Engine  : ${e.Id.padEnd(14)} http://${e.EHost}:${e.Port}  按需启动（端口已守住）`, 'Yellow')
-    else Log(`  Engine  : ${e.Id.padEnd(14)} http://${e.EHost}:${e.Port}  logs\\${e.Id}.log`, 'DarkGray')
+    else Log(`  Engine  : ${e.Id.padEnd(14)} http://${e.EHost}:${e.Port}  ${path.join('logs', `${e.Id}.log`)}`, 'DarkGray')
   }
   Log('  Launcher will exit. Backend and inference stay running in background.', 'Cyan')
   Log('========================================', 'Cyan')
