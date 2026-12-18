@@ -37,20 +37,20 @@ function projectRoot () {
 // 后端端口是平台自己的，不是引擎知识
 const BACKEND_PORT = 9886
 
-/** 问 manifest.json 要各引擎的端口。 */
+/** 问 manifest.json 要各引擎的端口；拿不到计划时返回 null（与「计划里只有 stdio 引擎」的 [] 分开）。 */
 function enginePorts (root) {
-  if (!root) return []
+  if (!root) return null
   const cli = path.join(root, 'lib', 'engines', 'engine-launch-plan.cjs')
-  if (!fs.existsSync(cli)) return []
+  if (!fs.existsSync(cli)) return null
   const node = bundledNode(root) || process.execPath
   let txt = ''
   try {
     const r = spawnSync(node, [cli, '--all'], { encoding: 'utf8', timeout: 30000 })
-    if (r.status !== 0) return []
+    if (r.status !== 0) return null
     txt = (r.stdout || '').trim()
-  } catch (_) { return [] }
+  } catch (_) { return null }
   let data
-  try { data = JSON.parse(txt) } catch (_) { return [] }
+  try { data = JSON.parse(txt) } catch (_) { return null }
   const out = []
   for (const e of (data.engines || [])) {
     // port 为空 = 这台走 stdio，不监听端口，是后端的子进程，后端退出时一起带走。
@@ -77,7 +77,7 @@ const root = projectRoot()
 const ports = [{ name: 'backend server.js', port: BACKEND_PORT }]
 
 const eps = enginePorts(root)
-if (eps.length === 0) {
+if (eps === null) {
   Say('  [WARN] 拿不到引擎端口列表(manifest.json/node)，改由下面第二遍按项目目录清理。', YE)
 } else {
   for (const ep of eps) ports.push(ep)
@@ -102,7 +102,7 @@ for (const item of ports) {
       killedAny = true
       continue
     }
-    const r = P.killPid(pid)
+    const r = P.killPidTree(pid)
     if (r.ok) {
       Say(`  :${String(item.port).padEnd(5)} ${item.name.padEnd(20)} stopped PID=${pid} (${before.name})`, GR)
       killedAny = true
@@ -118,12 +118,13 @@ for (const item of ports) {
 const leftovers = P.procsUnderDir(root)
 for (const p of leftovers) {
   if (handled.has(p.pid)) continue   // 第一遍已经报过并停掉了
+  if (!P.procAlive(p.pid)) continue  // 缓存里的旧进程：第一遍的树杀可能已经带走了它
   if (DRY) {
     Say(`  ${'still-running (no listener)'.padEnd(27)} WOULD stop PID=${p.pid} (${p.path})`, YE)
     killedAny = true
     continue
   }
-  const r = P.killPid(p.pid)
+  const r = P.killPidTree(p.pid)
   if (r.ok) {
     Say(`  ${'still-running (no listener)'.padEnd(27)} stopped PID=${p.pid} (${p.path})`, GR)
     killedAny = true
