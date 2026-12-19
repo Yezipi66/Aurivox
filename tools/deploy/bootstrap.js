@@ -499,12 +499,12 @@ async function main () {
   if (SEL_FFMPEG === '0') {
     Info('ffmpeg/ffprobe download skipped (not selected in the deploy wizard).')
   } else if (fs.existsSync(ffScript)) {
-    Info('provisioning ffmpeg + ffprobe (project-local) ...')
+    Info('provisioning ffmpeg + ffprobe + shared libraries (project-local) ...')
     runNative(VENV_PY, [ffScript, '--dest', ROOT])
     const c = runNative(VENV_PY, [ffScript, '--check', '--require-local', '--dest', ROOT], { capture: true })
     if (c.out) raw(c.out.trim())
-    if (c.rc === 0) { FFMPEG_OK = true; Ok('ffmpeg/ffprobe ready (project-local).') }
-    else Warn('project-local ffmpeg/ffprobe NOT ready — transcode and UVR5 will fall back to system ffmpeg or fail.')
+    if (c.rc === 0) { FFMPEG_OK = true; Ok('ffmpeg/ffprobe + shared libraries ready (project-local).') }
+    else Warn('project-local ffmpeg/ffprobe or shared libraries NOT ready — transcode, torch audio decoding and UVR5 will fall back to system libraries or fail.')
   } else {
     Warn(`download_ffmpeg.py not found: ${ffScript}`)
   }

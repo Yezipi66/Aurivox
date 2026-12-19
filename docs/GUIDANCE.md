@@ -42,7 +42,7 @@
 
 ### 3.2 跨平台脚本与部署选项
 
-- macOS / Linux 首次部署使用 `bash tools/deploy/bootstrap.sh`，其内部调用同一份 `tools/deploy/bootstrap.js`；Windows 可直接运行 `tools\deploy\bootstrap.bat` 绕过部署向导。脚本运行需要 PATH 上有 `node`。`download_ffmpeg.py` 支持 Windows x86_64 与 Linux x86_64 / aarch64，会把静态构建装入项目内 `vendor/ffmpeg/<平台>/`，不改系统 PATH 或安装全局软件；macOS 暂不自动下载，需自行提供 ffmpeg / ffprobe（放入 PATH，或参考 `lib/audio/ffmpeg.js` 放入 `vendor/ffmpeg/<平台>/`）。
+- macOS / Linux 首次部署使用 `bash tools/deploy/bootstrap.sh`，其内部调用同一份 `tools/deploy/bootstrap.js`；Windows 可直接运行 `tools\deploy\bootstrap.bat` 绕过部署向导。脚本运行需要 PATH 上有 `node`。`download_ffmpeg.py` 支持 Windows x86_64 与 Linux x86_64 / aarch64，会把静态构建装入项目内 `vendor/ffmpeg/<平台>/`，并下载对应的 FFmpeg 共享库（Windows 的 DLL、Linux 的 `libav*.so`）供 torchcodec 使用，不改系统 PATH 或安装全局软件；macOS 暂不自动下载，需自行提供 ffmpeg / ffprobe（放入 PATH，或参考 `lib/audio/ffmpeg.js` 放入 `vendor/ffmpeg/<平台>/`）。
 - 常用部署选项：
 
 ```bat
@@ -243,7 +243,7 @@ Tune 页仅在当前引擎名片 `capabilities.supports_finetune` 为 true 时�
 
 ### Q7. 需要 ffmpeg 吗?
 
-看用途。ffmpeg 不随包分发；部署脚本会在 Windows 与 Linux 上把项目内副本装到 `vendor/ffmpeg/<平台>/`（Windows 由部署向导勾选，Linux 由 `bootstrap.sh` 安装；均不修改系统环境），broker 优先使用项目内副本，其次才回退系统 PATH 上的 ffmpeg。以下场景需要 ffmpeg / ffprobe：
+看用途。ffmpeg 不随包分发；部署脚本会在 Windows 与 Linux 上把项目内副本装到 `vendor/ffmpeg/<平台>/`（Windows 由部署向导勾选，Linux 由 `bootstrap.sh` 安装；均不修改系统环境），同时装入 FFmpeg 共享库供 torchaudio 2.9 起的 torchcodec 使用，broker 优先使用项目内副本，其次才回退系统 PATH 上的 ffmpeg。以下场景需要 ffmpeg / ffprobe：
 
 1. `/v1/audio/speech` 请求 `response_format` 为 `mp3`、`opus`、`aac`、`flac`：引擎只输出 WAV，非 WAV 格式由 broker 调用 ffmpeg 转码；未安装 ffmpeg 时请求直接返回 400（`code: ffmpeg_unavailable`），不会静默降级为 WAV，转码失败返回 500（`code: transcode_failed`）。`response_format: "wav"` 与流式 `wav` / `ogg` 不需要 ffmpeg。训练线的人声提取（UVR5）依赖 ffmpeg / ffprobe；训练素材中无法直接读取的压缩格式（如 mp3、m4a、aac）也由 ffmpeg 兜底解码，缺失时会跳过并计入失败统计。
 
@@ -256,7 +256,7 @@ venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --check --require-local
 venv\Scripts\python.exe tools\deploy\download_ffmpeg.py --force
 ```
 
-Linux 上使用 `venv/bin/python` 执行同一脚本（支持 x86_64 与 aarch64）。`download_ffmpeg.py` 支持的平台为 Windows x86_64、Linux x86_64 / aarch64；macOS 暂不自动下载，需自行安装 ffmpeg 与 ffprobe 到 PATH（或放入 `vendor/ffmpeg/<平台>/`）。`--check` 会同时报告项目内副本与系统 PATH 的状态；`--require-local` 只认项目内副本，系统 PATH 上恰好有 ffmpeg 不会掩盖未安装进项目。顶栏未找到 ffmpeg 时显示 `no ffmpeg`，`GET /api/health` 的 `ffmpeg_available` 同时反映该状态。
+Linux 上使用 `venv/bin/python` 执行同一脚本（支持 x86_64 与 aarch64）。`download_ffmpeg.py` 支持的平台为 Windows x86_64、Linux x86_64 / aarch64；macOS 暂不自动下载，需自行安装 ffmpeg 与 ffprobe 到 PATH（或放入 `vendor/ffmpeg/<平台>/`）。`--check` 会同时报告项目内副本、共享库与系统 PATH 的状态；`--require-local` 只认项目内副本，系统 PATH 上恰好有 ffmpeg 不会掩盖未安装进项目。顶栏未找到 ffmpeg 时显示 `no ffmpeg`，`GET /api/health` 的 `ffmpeg_available` 同时反映该状态。
 
 ### Q8. 流式接口怎么用? 为什么只有 wav 或 ogg?
 

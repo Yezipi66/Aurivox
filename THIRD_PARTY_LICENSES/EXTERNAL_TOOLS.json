@@ -10,10 +10,10 @@
       "bundled": false,
       "invocation": "separate process (subprocess); not linked into Aurivox",
       "provisioning_script": "tools/deploy/download_ffmpeg.py",
-      "install_target": "vendor/ffmpeg/<platform>/{ffmpeg,ffprobe}[.exe]; on Windows x86_64 additionally the FFmpeg shared libraries (avcodec-*.dll, avformat-*.dll, avutil-*.dll, swscale-*.dll, swresample-*.dll, avfilter-*.dll) that torchcodec loads; Linux builds are static and need no extra libraries",
+      "install_target": "vendor/ffmpeg/<platform>/{ffmpeg,ffprobe}[.exe]; additionally the FFmpeg shared libraries that torchcodec loads: on Windows x86_64 avcodec-*.dll, avformat-*.dll, avutil-*.dll, swscale-*.dll, swresample-*.dll, avfilter-*.dll; on Linux x86_64/aarch64 libavcodec.so.<major>, libavformat.so.<major>, libavutil.so.<major>, libavdevice.so.<major>, libavfilter.so.<major>, libswscale.so.<major>, libswresample.so.<major>",
       "license": "GPL-3.0-or-later",
       "platforms_supported": ["windows-x86_64", "linux-x86_64", "linux-aarch64"],
-      "license_note": "The provisioning script pulls the BtbN 'gpl' static build for the current platform (win64-gpl, linux64-gpl or linuxarm64-gpl); it enables GPL-covered components (e.g. x264/x265) and uses --enable-version3, so it is GPL-3.0-or-later. It does NOT use --enable-nonfree (fdk-aac is disabled), so it remains redistributable BY THE UPSTREAM DISTRIBUTOR (BtbN). Because Aurivox does not redistribute the binaries, the GPL COPYING text and corresponding-source obligations travel with the upstream download, not with Aurivox. Verified against the shipped builds via `ffmpeg -version` / `ffprobe -version` (see observed_builds). On Windows the same release's win64-gpl-shared archive is fetched only for its DLLs: the invoked ffmpeg.exe / ffprobe.exe remain the static build, and both archives are the same BtbN GPL build, so the licensing statement is unchanged. macOS is not downloaded automatically.",
+      "license_note": "The provisioning script pulls the BtbN 'gpl' static build for the current platform (win64-gpl, linux64-gpl or linuxarm64-gpl); it enables GPL-covered components (e.g. x264/x265) and uses --enable-version3, so it is GPL-3.0-or-later. It does NOT use --enable-nonfree (fdk-aac is disabled), so it remains redistributable BY THE UPSTREAM DISTRIBUTOR (BtbN). Because Aurivox does not redistribute the binaries, the GPL COPYING text and corresponding-source obligations travel with the upstream download, not with Aurivox. Verified against the shipped builds via `ffmpeg -version` / `ffprobe -version` (see observed_builds). On Windows and Linux the same release's gpl-shared archive is fetched only for the FFmpeg shared libraries (DLLs on Windows, .so files on Linux) that torchcodec loads; the invoked ffmpeg / ffprobe executables remain the static build, and both archives are the same BtbN GPL build, so the licensing statement is unchanged. macOS is not downloaded automatically.",
       "verification_status": "verified",
       "observed_builds": [
         {
@@ -47,7 +47,9 @@
         "windows-x86_64": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
         "windows-x86_64-shared": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip",
         "linux-x86_64": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz",
-        "linux-aarch64": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.tar.xz"
+        "linux-x86_64-shared": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl-shared.tar.xz",
+        "linux-aarch64": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.tar.xz",
+        "linux-aarch64-shared": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl-shared.tar.xz"
       },
       "upstream": "https://ffmpeg.org/  (https://github.com/FFmpeg/FFmpeg)",
       "license_url": "https://www.ffmpeg.org/legal.html"

@@ -37,6 +37,8 @@ const {
   uvCacheDirFor,
 } = require(
   path.join(__dirname, '..', '..', '..', 'lib', 'paths', 'cache.js'))
+const { withFfmpegSharedEnv } = require(
+  path.join(__dirname, '..', '..', '..', 'lib', 'audio', 'ffmpeg.js'))
 
 // uv 可执行文件相对于平台虚拟环境目录的位置。平台不认识这个布局时返回 null。
 function uvRelPath (platform) {
@@ -873,6 +875,8 @@ function childEnvFor (root, envOverride) {
   const env = { ...process.env, UV_CACHE_DIR: uvCacheDirFor(root), ...envOverride }
   delete env.PYTHONPATH
   delete env.VIRTUAL_ENV
+  // 引擎探针（import torchcodec 等）与宿主同口径：项目内 FFmpeg 共享库要在动态库搜索路径里。
+  withFfmpegSharedEnv(env, root)
   return env
 }
 

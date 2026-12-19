@@ -54,6 +54,9 @@ for key in ("windows-x86_64", "linux-x86_64", "linux-aarch64"):
     assert m.source_url(ROOT, key) == sources[key]
 assert m.source_url(ROOT, "linux-x86_64").endswith("linux64-gpl.tar.xz")
 assert m.source_url(ROOT, "linux-aarch64").endswith("linuxarm64-gpl.tar.xz")
+assert m.shared_url(ROOT, "linux-x86_64").endswith("linux64-gpl-shared.tar.xz")
+assert m.shared_url(ROOT, "linux-aarch64").endswith("linuxarm64-gpl-shared.tar.xz")
+assert m.shared_url(ROOT, "windows-x86_64").endswith("win64-gpl-shared.zip")
 assert m.MEMBERS["linux-x86_64"] == ["ffmpeg", "ffprobe"]
 print(json.dumps({"ok": True}))
 `)
@@ -114,7 +117,19 @@ if key is not None:
                 with open(p, "w") as fh:
                     fh.write("#!/bin/sh\\nexit 0\\n")
                 os.chmod(p, 0o755)
+            if key == "windows-x86_64":
+                for pre in m.SHARED_REQUIRED:
+                    with open(os.path.join(d, pre + "1.dll"), "w") as fh:
+                        fh.write("x")
+            else:
+                for pre in m.LINUX_SHARED_PREFIXES:
+                    with open(os.path.join(d, pre + ".so.1"), "w") as fh:
+                        fh.write("x")
             assert m.check(root, key, require_local=True) == 0
+            shared = [n for n in os.listdir(d) if n.endswith(".dll") or ".so." in n]
+            assert shared, "shared library fixture missing"
+            os.remove(os.path.join(d, shared[0]))
+            assert m.check(root, key, require_local=True) == 1
     finally:
         shutil.rmtree(root, ignore_errors=True)
 print(json.dumps({"ok": True}))
@@ -133,4 +148,44 @@ test('CLI：空项目根上 --check --require-local 返回非零', { skip: skip 
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('Linux 共享库从 gpl-shared 归档提取并按 SONAME 落地', { skip }, () => {
+  const out = py(`
+root = tempfile.mkdtemp(prefix="ffmpeg-shared-test-")
+try:
+    tpath = os.path.join(root, "shared.tar.xz")
+    libdir = os.path.join(root, "src", "ffmpeg-master-latest-linux64-gpl-shared", "lib")
+    os.makedirs(libdir)
+    real = {
+        "libavcodec.so.63.31.102": "codec",
+        "libavfilter.so.12.13.100": "filter",
+        "libavformat.so.63.22.100": "format",
+        "libavutil.so.61.22.101": "util",
+        "libavdevice.so.63.6.100": "device",
+        "libswresample.so.7.7.100": "resample",
+        "libswscale.so.10.6.100": "scale",
+    }
+    for name, body in real.items():
+        with open(os.path.join(libdir, name), "w") as fh:
+            fh.write(body)
+    with tarfile.open(tpath, "w:xz") as tf:
+        tf.add(os.path.join(root, "src", "ffmpeg-master-latest-linux64-gpl-shared"),
+               arcname="ffmpeg-master-latest-linux64-gpl-shared")
+    dest = os.path.join(root, "out")
+    found = m._extract_shared_libs(tpath, dest, "linux-x86_64")
+    assert sorted(found) == [
+        "libavcodec.so.63", "libavdevice.so.63", "libavfilter.so.12",
+        "libavformat.so.63", "libavutil.so.61", "libswresample.so.7",
+        "libswscale.so.10",
+    ], found
+    assert open(os.path.join(dest, "libavcodec.so.63")).read() == "codec"
+    assert not os.path.exists(os.path.join(dest, "libavcodec.so.63.31.102"))
+    assert m.shared_libs_ok(dest, "linux-x86_64") is True
+    assert m.shared_libs_ok(dest, "windows-x86_64") is False
+finally:
+    shutil.rmtree(root, ignore_errors=True)
+print(json.dumps({"ok": True}))
+`)
+  assert.equal(out.ok, true)
 })

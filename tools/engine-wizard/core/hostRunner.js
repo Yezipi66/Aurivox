@@ -175,6 +175,7 @@ async function withTempHost (opts = {}) {
             base: childEnvFor(root),
             // 与平台常驻那条路同一份缓存位置：这台引擎自己的目录下。
             id,
+            root,
           }),
           // 让宿主把引擎子进程的输出边跑边转发到自己的 stderr。
           //   校验要的是「现在在做什么」：等几十秒只拿到一句结论，看不出卡在哪。

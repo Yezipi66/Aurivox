@@ -15,11 +15,11 @@
 macOS 暂不自动下载：需自行提供 ffmpeg / ffprobe，放到 PATH 或
 vendor/ffmpeg/darwin-<arch>/。
 
-Windows 上同一目录还要放一份 FFmpeg 共享库（avcodec-*.dll 等）。torchaudio 2.9 起
-load()/save() 经 torchcodec，而 torchcodec 在 Windows 上是动态链接 FFmpeg 的：
-只有静态 ffmpeg.exe 不够，缺这批 DLL 时引擎会在读参考音频那一步报
-`Could not load libtorchcodec`。静态 exe 与共享库互不影响：exe 不动，DLL 只被
-torchcodec 按需加载。Linux 的静态构建不需要这批共享库。
+Windows 与 Linux 上同一目录还要放一份 FFmpeg 共享库（Windows 的 avcodec-*.dll 等，
+Linux 的 libavcodec.so.<major> 等）。torchaudio 2.9 起 load()/save() 经 torchcodec，
+而 torchcodec 动态链接 FFmpeg 的共享库：只有静态 ffmpeg 可执行文件不够，缺这批库时
+引擎会在读参考音频那一步报 `Could not load libtorchcodec`。静态 exe 与共享库互不影响：
+exe 不动，共享库只被 torchcodec 按需加载。
 
 下载地址与许可分类以 THIRD_PARTY_LICENSES/EXTERNAL_TOOLS.json 为准，读不到该
 文件时用内置默认值。ffmpeg 不随发行包分发：GPL 文本与源码义务随这次下载走，
@@ -32,6 +32,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -72,10 +73,14 @@ ARCHIVE_SUFFIX = {
     "linux-aarch64": ".tar.xz",
 }
 
-# torchcodec 的 libtorchcodec_coreN.dll 直接导入这几族 FFmpeg 共享库。
-#   avdevice 不是必须的（coreN 不导入它），这里只列必需项。
+# torchcodec 的 libtorchcodec_coreN 直接导入这几族 FFmpeg 共享库。
+#   Windows 是 avdevice 之外的 DLL（coreN 不导入 avdevice）；
+#   Linux 的 coreN 链接 avdevice，且按 SONAME 查找（libavcodec.so.63 这类）。
 SHARED_REQUIRED = ("avcodec-", "avfilter-", "avformat-", "avutil-",
                    "swresample-", "swscale-")
+LINUX_SHARED_PREFIXES = ("libavcodec", "libavfilter", "libavformat", "libavutil",
+                         "libavdevice", "libswresample", "libswscale")
+SHARED_KEYS = (WINDOWS_KEY, "linux-x86_64", "linux-aarch64")
 
 
 def _norm_machine(machine=None):
@@ -154,16 +159,22 @@ def source_url(root, key):
     return distribution_sources(root).get(key) or DEFAULT_URLS[key]
 
 
-def shared_url(root):
-    """Windows 共享库压缩包地址：优先读 windows-x86_64-shared，否则由静态地址派生。
+def shared_url(root, key=WINDOWS_KEY):
+    """共享库压缩包地址：优先读 <key>-shared，否则由静态地址派生。
 
-    派生规则写在名字上：同一个 BtbN release 里 `-gpl.zip` 与 `-gpl-shared.zip`
-    是同一份构建，静态 exe 与共享库的版本因此天然对齐。
+    派生规则写在名字上：同一个 BtbN release 里 `-gpl.zip` / `-gpl.tar.xz` 与
+    `-gpl-shared.zip` / `-gpl-shared.tar.xz` 是同一份构建，静态 exe 与共享库版本
+    因此天然对齐。
     """
-    explicit = distribution_sources(root).get(WINDOWS_KEY + "-shared")
+    explicit = distribution_sources(root).get(key + "-shared")
     if explicit:
         return explicit
-    return source_url(root, WINDOWS_KEY)[:-4] + "-shared.zip"
+    base = source_url(root, key)
+    if base.endswith("-gpl.zip"):
+        return base[:-4] + "-shared.zip"
+    if base.endswith("-gpl.tar.xz"):
+        return base[:-len("-gpl.tar.xz")] + "-gpl-shared.tar.xz"
+    raise RuntimeError(f"cannot derive the shared archive URL from {base}")
 
 
 def platform_dir(root, key):
@@ -276,60 +287,93 @@ def _extract_members(archive, member_basenames, dest_dir):
     return found
 
 
-def shared_libs_ok(dest_dir):
-    """共享库齐不齐：coreN 直接导入的那几族各有一个 DLL 就算齐。"""
+def shared_libs_ok(dest_dir, key=WINDOWS_KEY):
+    """共享库齐不齐：Windows 看 DLL 前缀，Linux 看 SONAME 文件。"""
     try:
-        names = [n.lower() for n in os.listdir(dest_dir) if n.lower().endswith(".dll")]
+        names = [n for n in os.listdir(dest_dir)
+                 if os.path.isfile(os.path.join(dest_dir, n))]
     except OSError:
         return False
-    return all(any(n.startswith(pre) for n in names) for pre in SHARED_REQUIRED)
+    if key == WINDOWS_KEY:
+        low = [n.lower() for n in names if n.lower().endswith(".dll")]
+        return all(any(n.startswith(pre) for n in low) for pre in SHARED_REQUIRED)
+    if str(key).startswith("linux-"):
+        return all(any(n.startswith(pre + ".so.") for n in names)
+                   for pre in LINUX_SHARED_PREFIXES)
+    return True
 
 
-def _extract_shared_libs(archive, dest_dir):
-    """只解压 FFmpeg 的共享库（av*/sw*.dll），exe 与其他文件一律不碰。
+def _shared_required_label(key):
+    return LINUX_SHARED_PREFIXES if str(key).startswith("linux-") else SHARED_REQUIRED
 
-    不覆盖 ffmpeg.exe / ffprobe.exe：静态构建继续由平台调用，
-    这批 DLL 只被 torchcodec 按需加载，两者互不影响。
+
+def _extract_shared_libs(archive, dest_dir, key=WINDOWS_KEY):
+    """只解压 FFmpeg 的共享库；静态 exe 与其他文件一律不碰。
+
+    Windows 取 av*/sw*.dll；Linux 从 tar.xz 里取带版本号的实际库文件，按 SONAME
+    （libavutil.so.61 这类）落到目标目录，符号链接副本不重复落盘。解压不覆盖
+    ffmpeg / ffprobe：静态构建继续由平台调用，共享库只被 torchcodec 按需加载。
     """
     os.makedirs(dest_dir, exist_ok=True)
     found = []
-    prefixes = SHARED_REQUIRED + ("avdevice-",)
-    with zipfile.ZipFile(archive) as zf:
-        for name in zf.namelist():
-            base = os.path.basename(name)
-            low = base.lower()
-            if not low.endswith(".dll"):
+    if key == WINDOWS_KEY:
+        prefixes = SHARED_REQUIRED + ("avdevice-",)
+        with zipfile.ZipFile(archive) as zf:
+            for name in zf.namelist():
+                base = os.path.basename(name)
+                low = base.lower()
+                if not low.endswith(".dll"):
+                    continue
+                if not any(low.startswith(pre) for pre in prefixes):
+                    continue
+                with zf.open(name) as sfh, open(os.path.join(dest_dir, base), "wb") as dfh:
+                    shutil.copyfileobj(sfh, dfh)
+                found.append(base)
+        return found
+
+    with tarfile.open(archive, "r:*") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
                 continue
-            if not any(low.startswith(pre) for pre in prefixes):
-                continue
-            with zf.open(name) as sfh, open(os.path.join(dest_dir, base), "wb") as dfh:
-                shutil.copyfileobj(sfh, dfh)
-            found.append(base)
+            base = os.path.basename(member.name)
+            for pre in LINUX_SHARED_PREFIXES:
+                m = re.match(r"^" + re.escape(pre) + r"\.so\.(\d+)(?:\.\d+)*$", base)
+                if not m:
+                    continue
+                soname = pre + ".so." + m.group(1)
+                src = tf.extractfile(member)
+                if src is None:
+                    continue
+                with src, open(os.path.join(dest_dir, soname), "wb") as dfh:
+                    shutil.copyfileobj(src, dfh)
+                if soname not in found:
+                    found.append(soname)
+                break
     return found
 
 
-def provision_shared(root, force=False):
+def provision_shared(root, force=False, key=WINDOWS_KEY):
     """把 torchcodec 需要的共享库补进 vendor 目录；已经齐了就跳过。"""
-    dest_dir = platform_dir(root, WINDOWS_KEY)
-    if not force and shared_libs_ok(dest_dir):
+    dest_dir = platform_dir(root, key)
+    if not force and shared_libs_ok(dest_dir, key):
         print(f"[ffmpeg] shared libraries already present in {dest_dir}")
         return dest_dir
 
-    url = shared_url(root)
+    url = shared_url(root, key)
     tmpdir = tempfile.mkdtemp(prefix="ffmpeg-shared-")
     try:
-        archive = os.path.join(tmpdir, "ffmpeg-shared.zip")
+        archive = os.path.join(tmpdir, "ffmpeg-shared" + ARCHIVE_SUFFIX[key])
         _download(url, archive)
         print(f"[ffmpeg] extracting shared libraries -> {dest_dir}")
-        found = _extract_shared_libs(archive, dest_dir)
+        found = _extract_shared_libs(archive, dest_dir, key)
         print(f"[ffmpeg] shared libraries: {len(found)} file(s)")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
-    if not shared_libs_ok(dest_dir):
+    if not shared_libs_ok(dest_dir, key):
         raise RuntimeError(
             "shared FFmpeg libraries are incomplete after extraction: "
-            + ", ".join(SHARED_REQUIRED))
+            + ", ".join(_shared_required_label(key)))
     return dest_dir
 
 
@@ -363,17 +407,17 @@ def provision(root, force=False, key=None):
     else:
         print(f"[ffmpeg] already present and runnable: {', '.join(members)} in {dest_dir}")
 
-    # 共享库与静态 exe 是两件事，且只有 Windows 需要：exe 已在也要补，
+    # 共享库与静态 exe 是两件事：Windows 与 Linux 都要补，
     #   否则 torchaudio 2.9+ 的 torchcodec 起不来。下载失败只告警：
-    #   平台的转码能力不依赖这批 DLL，不该因为它连 ffmpeg 都装不上。
-    if key == WINDOWS_KEY:
+    #   平台的转码能力不依赖这批库，不该因为它连 ffmpeg 都装不上。
+    if key in SHARED_KEYS:
         try:
-            provision_shared(root, force)
+            provision_shared(root, force, key)
         except Exception as e:
             print(f"[ffmpeg] WARNING: shared FFmpeg libraries were not installed: {e}",
                   file=sys.stderr)
-            print("[ffmpeg] torchaudio 2.9+ needs them for torchcodec; engine audio decoding may fail.",
-                  file=sys.stderr)
+            print("[ffmpeg] torchaudio 2.9+ needs them for torchcodec; engine audio decoding may "
+                  "fall back to system libraries or fail.", file=sys.stderr)
     return dest_dir
 
 
@@ -392,12 +436,13 @@ def check(root, key, require_local=False):
         sys_ok = is_runnable(shutil.which(os.path.splitext(m)[0]))
         print(f"[ffmpeg] system PATH  : {m:<12} {'present' if sys_ok else 'absent'}")
         overall = overall and (local_ok if require_local else (local_ok or sys_ok))
-    if key == WINDOWS_KEY:
-        shared_ok = shared_libs_ok(platform_dir(root, key))
+    if key in SHARED_KEYS:
+        shared_ok = shared_libs_ok(platform_dir(root, key), key)
         print(f"[ffmpeg] shared libs  : {'present' if shared_ok else 'absent'} ({platform_dir(root, key)})")
         if not shared_ok:
             print("[ffmpeg] note: torchaudio 2.9+ needs the shared libraries for torchcodec.",
                   file=sys.stderr)
+        overall = overall and shared_ok
     return 0 if overall else 1
 
 

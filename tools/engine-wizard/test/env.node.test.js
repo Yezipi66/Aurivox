@@ -523,3 +523,29 @@ test('pyproject 在子目录：装那个目录本身，不把 pyproject.toml 当
     'uv 收到 -e pyproject.toml 会按要安装的包解析，报 Expected path to end in .whl')
   assert.ok(!g.argv.includes('pyproject.toml'), g.argv.join(' '))
 })
+
+test('向导探针的子进程环境带上项目内 FFmpeg 共享库搜索路径', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wiz-fflib-'))
+  try {
+    const key = process.platform === 'win32'
+      ? 'windows-x86_64'
+      : process.platform === 'linux'
+        ? (process.arch === 'arm64' ? 'linux-aarch64' : 'linux-x86_64')
+        : (process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x86_64')
+    const dir = path.join(root, 'vendor', 'ffmpeg', key)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'), '')
+    if (process.platform === 'win32') fs.writeFileSync(path.join(dir, 'avcodec-1.dll'), 'x')
+    else if (process.platform === 'darwin') fs.writeFileSync(path.join(dir, 'libavutil.dylib'), 'x')
+    else fs.writeFileSync(path.join(dir, 'libavutil.so.61'), 'x')
+    const { childEnvFor } = require('../core/envInstall')
+    const env = childEnvFor(root)
+    if (process.platform === 'linux') {
+      assert.ok(String(env.LD_LIBRARY_PATH).split(path.delimiter).includes(dir), env.LD_LIBRARY_PATH)
+    } else if (process.platform === 'darwin') {
+      assert.ok(String(env.DYLD_FALLBACK_LIBRARY_PATH).split(path.delimiter).includes(dir))
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
