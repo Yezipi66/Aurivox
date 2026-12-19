@@ -417,9 +417,60 @@ function declaredDeps (dir, guess) {
   return names.length ? names : null
 }
 
-function pipRoute (dir, guess, ch, recommended, route, write) {
-  const torch = []
+// 后端 → 上游 pyproject 里承载 Torch 系依赖的可选依赖组。
+//   上游常把同一组依赖按后端拆成 cpu / cuda 两个 extra；选了哪个后端就取哪一组。
+//   没有同名组时按候选顺序退到同 API 的组（例如 ROCm 与 CUDA 用同一份 Torch 依赖）。
+const BACKEND_TORCH_EXTRAS = {
+  cpu: ['cpu', 'cpu-only'],
+  cuda: ['cuda', 'gpu'],
+  rocm: ['rocm', 'cuda', 'gpu'],
+  ipex: ['ipex', 'xpu', 'cpu'],
+  mps: ['mps', 'cpu'],
+  zluda: ['zluda', 'cuda', 'gpu'],
+  directml: ['directml', 'cpu'],
+}
+
+// 只写了下界的约束（torch>=2.2）在单独安装时可以放宽成裸包名：
+//   让 runEnv 的 torch/torchaudio 同档对齐逻辑按索引上的实际版本配对，
+//   否则 torch 与 torchaudio 会各挑最新、次版本错开。带上限或精确钉住的保留原样。
+function relaxLowerBound (spec) {
+  const s = String(spec || '').trim()
+  const m = s.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)((?:\[[^\]]*\])?)\s*((?:(?:>=|>)\s*[0-9][0-9A-Za-z.+!*-]*(?:\s*,\s*)?)+)$/)
+  return m ? m[1] + (m[2] || '') : s
+}
+
+/**
+ * 上游把 Torch 系放在可选依赖组里时，按所选后端取对应的那一组。
+ *   只读同目录 pyproject.toml；没有 pyproject 或没有匹配的组返回 null。
+ * @param {string} dir 引擎目录
+ * @param {object} guess suggestEnvCommand 的结果（取 cwd）
+ * @param {string} backend 所选后端 key
+ * @returns {{group:string, specs:string[], names:string[]}|null}
+ */
+function optionalTorchSpecs (dir, guess, backend) {
+  if (!backend) return null
+  const base = path.join(dir, (guess && guess.cwd) || '.')
+  let text = ''
+  try { text = fs.readFileSync(path.join(base, 'pyproject.toml'), 'utf8') } catch (e) { return null }
+  const groups = require('./probe').probePyproject(text).optionalDependencies || {}
+  const order = BACKEND_TORCH_EXTRAS[backend] || [backend]
+  for (const key of order) {
+    const list = groups[key]
+    if (!Array.isArray(list)) continue
+    const specs = list
+      .map((s) => String(s).trim())
+      .filter((s) => TORCH_TRIO.includes(specName(s)))
+      .map((s) => relaxLowerBound(s).replace(/\+[\w.]+/, ''))
+    if (!specs.length) continue
+    if (!specs.some((s) => specName(s) === 'torch')) specs.push('torch')
+    return { group: key, specs, names: specs.map(specName) }
+  }
+  return null
+}
+
+function pipRoute (dir, guess, ch, recommended, route, write, optionalTorch) {
   const target = ch.backend || recommended
+  let torch = []
   if (torchMustReroute(ch, recommended)) {
     for (const s of declaredSpecs(dir, guess, route)) {
       const n = specName(s)
@@ -444,15 +495,34 @@ function pipRoute (dir, guess, ch, recommended, route, write) {
       { dir, pythonVersion: ch.pythonVersion })
     if (r.error) return r.error
     alt = r.alt
+  } else if (optionalTorch) {
+    // 主依赖里没有 Torch：按所选后端从上游对应的可选依赖组取 Torch 系，从后端官方 index 安装。
+    const specs = optionalTorch.specs.filter((s) => !ch.exclude.has(specName(s)))
+    const names = specs.map(specName)
+    if (specs.length) {
+      const r = torchAlt(specs, names, target, { dir, pythonVersion: ch.pythonVersion })
+      if (r.error) return r.error
+      const opt = backendOption(target)
+      const label = opt ? opt.label : target
+      alt = {
+        ...r.alt,
+        why: `Install the Torch family listed under the upstream optional "${optionalTorch.group}" extra `
+          + `from the official ${label} index.`,
+        whyZh: `上游在可选依赖组「${optionalTorch.group}」中列出了 Torch 系依赖，`
+          + `按所选后端从 ${label} 官方 index 安装。`,
+      }
+    }
   }
   const names = [...new Set([...ch.exclude, ...torch.map(specName)])]
-  // 没有要挪走的包，也没有要跳过的包：装法保持上游原样。
-  //   这里返回原样的 guess，不要给命令挂一个空的 --excludes 文件：
-  //   上游没声明 torch 的引擎选后端时，那条命令本来就不该变。
-  if (names.length === 0) return { guess }
-  if (write) fs.writeFileSync(path.join(dir, guess.cwd || '.', EXCLUDES_FILE), names.join('\n') + '\n')
+  // 没有要挪走的包、没有要跳过的包，也没有可选依赖组的 Torch 步：装法保持上游原样。
+  if (names.length === 0 && !alt) return { guess }
+  if (write && names.length) fs.writeFileSync(path.join(dir, guess.cwd || '.', EXCLUDES_FILE), names.join('\n') + '\n')
   return {
-    guess: { ...guess, argv: [...guess.argv, '--excludes', EXCLUDES_FILE], alternative: alt },
+    guess: {
+      ...guess,
+      argv: names.length ? [...guess.argv, '--excludes', EXCLUDES_FILE] : guess.argv,
+      alternative: alt,
+    },
   }
 }
 
@@ -576,7 +646,9 @@ function versionOverrideRoute (dir, guess, ch, recommended, route, write, python
   }
   // 改写之后每个包的最终 spec：界面照这份显示，
   //   就不必自己拿「上游原文 + 手写版本」拼一条出来（那份会和这里分叉）。
-  const finalSpecs = specsFromManifestText(finalText)
+  const finalSpecs = isPyproject
+    ? (require('./probe').probePyproject(finalText).dependencies || [])
+    : specsFromManifestText(finalText)
 
   // 清单副本：执行期才写盘。计划阶段也写（它是平台自己的辅助文件，
   //   与 .wizard-excludes.txt 同一性质），这样计划里显示的命令就是真命令。
@@ -690,6 +762,13 @@ function applyInstallChoices (dir, guess, input = {}) {
   //   ⇒ 界面显示的是上游那个版本、实际装进去的是另一个版本（两处不一致）。
   //   探测口径与 suggestTorchUpgrade 相同（本机 GPU 推出来的推荐后端）。
   const recommended = input.recommendedBackend || detectRecommended()
+  // 主依赖里没有 Torch 系、而上游把 Torch 放在按后端划分的可选依赖组里时，
+  //   选中的后端决定装哪一组：否则界面上的后端选择对这类引擎没有效果。
+  const declared = declaredSpecs(dir, guess, route)
+  const declaredHasTorch = declared.some((s) => TORCH_TRIO.includes(specName(s)))
+  const optionalTorch = (!declaredHasTorch && (route === 'pyproject' || route === 'requirements'))
+    ? optionalTorchSpecs(dir, guess, ch.backend || recommended)
+    : null
   // 接受升级建议 ⇒ 走升级路线（它自带「跳过 torch 系 + 追加装建议版本」两步）。
   //   它排在换后端那条路线前面：升级是使用者明确表达的一次选择，
   //   换后端只是「选了哪个 index」。
@@ -726,7 +805,7 @@ function applyInstallChoices (dir, guess, input = {}) {
   //   相同时（Windows 为 CPU，Linux 为 CUDA），主安装命令无需改写；仍按「已改动」
   //   处理会让界面显示已应用，实际装法一字未变。与推荐后端比较不算数：Intel
   //   机器上推荐 ipex，而 PyPI 给的是 CPU，选 ipex 必须改写，选 CPU 不该改写。
-  const changed = ch.exclude.size > 0 || torchMustReroute(ch, recommended)
+  const changed = ch.exclude.size > 0 || torchMustReroute(ch, recommended) || !!optionalTorch
   if (!summary.supported || !changed) {
     // 明确选了后端、而它与 PyPI 默认一致时照锁装：推导装法时按真机推荐预埋的
     //   跳包与补装建议要剥掉，不然无 GPU 机器上的推荐会悄悄盖掉界面上的选择。
@@ -746,7 +825,7 @@ function applyInstallChoices (dir, guess, input = {}) {
   }
 
   const r = route === 'lock' ? lockRoute(dir, guess, ch, recommended)
-    : pipRoute(dir, guess, ch, recommended, route, input.execute === true)
+    : pipRoute(dir, guess, ch, recommended, route, input.execute === true, optionalTorch)
   if (!r.guess) return r
   return { guess: r.guess, choices: { ...summary, applied: true }, specs: upstreamSpecs(dir, guess) }
 }
@@ -762,8 +841,14 @@ function upstreamSpecs (dir, guess) {
   const from = guess && guess.from
   if (!from) return null
   if (isOpaqueBuildConfig(from)) return null
+  // 锁文件路线读同目录 pyproject 的依赖声明：锁文件本身含传递依赖，不是顶层清单。
+  const readFrom = /uv\.lock$/i.test(from) ? 'pyproject.toml' : from
   let text = ''
-  try { text = fs.readFileSync(path.join(dir, from), 'utf8') } catch (e) { return null }
+  try { text = fs.readFileSync(path.join(dir, readFrom), 'utf8') } catch (e) { return null }
+  if (/pyproject\.toml$/i.test(readFrom)) {
+    const deps = require('./probe').probePyproject(text).dependencies || []
+    return deps.length ? deps : null
+  }
   const specs = specsFromManifestText(text)
   return specs.length ? specs : null
 }
@@ -776,4 +861,5 @@ module.exports = {
   declaredSpecs,
   declaredDeps,
   markerAllowsPlatform,
+  optionalTorchSpecs,
 }

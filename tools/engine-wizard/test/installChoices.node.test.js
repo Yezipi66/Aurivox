@@ -178,3 +178,79 @@ test('requirements 只声明 torchaudio，但用户显式排除了 torch ⇒ 不
     'torch\ntorchaudio\n')
   assert.ok(!argv[1].includes('--reinstall-package torch '), argv[1])
 })
+
+const PY_OPTIONAL_TORCH = [
+  '[project]',
+  'name = "demo"',
+  'requires-python = ">=3.11"',
+  'dependencies = [',
+  '  "numpy>=1.26.0",',
+  ']',
+  '',
+  '[project.optional-dependencies]',
+  'cpu = [',
+  '  "torch>=2.2",',
+  '  "torchaudio>=2.2.0",',
+  ']',
+  'cuda = [',
+  '  "torch>=2.2",',
+  '  "torchaudio>=2.2.0",',
+  ']',
+  '',
+  '[tool.uv.sources]',
+  'torch = [',
+  '  { index = "pytorch-cpu", extra = "cpu" },',
+  ']',
+  '',
+].join('\n')
+
+test('pyproject 主依赖没有 torch、可选组按后端分了 cpu/cuda ⇒ 按所选后端装 Torch 系，specs 只列主依赖', () => {
+  const { root, dir } = mkdtempEngine({ 'pyproject.toml': PY_OPTIONAL_TORCH })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'cpu',
+    recommendedBackend: 'cpu', platform: 'linux', execute: true })
+  assert.strictEqual(p.ok, true)
+  assert.strictEqual(p.choices.applied, true)
+  assert.deepStrictEqual(p.specs, ['numpy>=1.26.0'])
+  const argv = envArgv(p)
+  assert.strictEqual(argv.length, 3, `应当是主装 + torch 追加 + torchcodec 补装三步：${argv.join(' | ')}`)
+  assert.match(argv[0], /install .*-e \.$/, '主安装保持原样，不挂空的 --excludes')
+  assert.ok(!argv[0].includes('--excludes'), argv[0])
+  assert.match(argv[1], /install .*--reinstall-package torch .*--reinstall-package torchaudio .*\btorch\b.*\btorchaudio\b.*--index-url https:\/\/download\.pytorch\.org\/whl\/cpu$/, argv[1])
+  assert.ok(!argv[1].includes('torch>='), '只写下界的约束放宽成裸包名，交给 torch/torchaudio 同档对齐')
+  assert.match(argv[2], /install -p .+torchcodec --index-url https:\/\/download\.pytorch\.org\/whl\/cpu$/, argv[2])
+  assert.ok(!fs.existsSync(path.join(dir, EXCLUDES_FILE)), '主依赖里没有 torch，不需要排除文件')
+})
+
+test('同一个 pyproject 选 cuda ⇒ 取 cuda 可选组，从 CUDA 官方索引装', () => {
+  const { root } = mkdtempEngine({ 'pyproject.toml': PY_OPTIONAL_TORCH })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'cuda',
+    recommendedBackend: 'cuda', platform: 'linux' })
+  assert.strictEqual(p.ok, true)
+  const argv = envArgv(p)
+  assert.match(argv[1], /--index-url https:\/\/download\.pytorch\.org\/whl\/cu\d+/, argv[1])
+  assert.ok(!argv[1].includes('whl/cpu'), argv[1])
+})
+
+test('Windows 选 CPU 也按可选 cpu 组从 CPU 索引装，而不是走 PyPI 默认', () => {
+  const { root } = mkdtempEngine({ 'pyproject.toml': PY_OPTIONAL_TORCH })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'cpu',
+    recommendedBackend: 'cpu', platform: 'win32' })
+  assert.strictEqual(p.ok, true)
+  assert.strictEqual(p.choices.applied, true)
+  const argv = envArgv(p)
+  assert.match(argv[1], /--index-url https:\/\/download\.pytorch\.org\/whl\/cpu$/, argv[1])
+})
+
+test('pyproject 路线选依赖版本 ⇒ specs 是解析出的依赖项，不是整份 pyproject 原文', () => {
+  const { root } = mkdtempEngine({
+    'pyproject.toml': '[project]\nname = "demo"\ndependencies = [\n  "einops>=0.8.0",\n  "numpy>=1.26.0",\n]\n',
+  })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {},
+    versionOverrides: { einops: '0.8.1' }, pythonVersion: '3.11' })
+  assert.strictEqual(p.ok, true)
+  assert.ok(Array.isArray(p.specs))
+  assert.ok(p.specs.includes('einops>=0.8.1'), JSON.stringify(p.specs))
+  assert.ok(p.specs.includes('numpy>=1.26.0'), JSON.stringify(p.specs))
+  assert.ok(!p.specs.some((s) => /\[project\]|^name\s*=/.test(s)),
+    'specs 不许混入 pyproject 的其它行：' + JSON.stringify(p.specs))
+})

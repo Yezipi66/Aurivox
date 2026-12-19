@@ -1203,7 +1203,18 @@ async function runEnv (input = {}) {
           argv[tAt] = `torch==${v.minor}.*`
           step.torchPair = { minor: v.minor, torchaudio: v.version }
         } else {
-          step.torchPair = null
+          // 环境里已经装着 torchaudio（重跑时目标包已满足）⇒ --dry-run 不给出可解析版本，
+          //   用已安装版本对齐，避免新装的 torch 与既有 torchaudio 次版本错开。
+          const installedProbe = typeof input.probeTorchaudioVersion === 'function'
+            ? input.probeTorchaudioVersion : readTorchaudioVersion
+          const tv = installedProbe(root, String(input.id || ''))
+          if (tv && Number.isFinite(tv.major) && Number.isFinite(tv.minor)) {
+            const minor = `${tv.major}.${tv.minor}`
+            argv[tAt] = `torch==${minor}.*`
+            step.torchPair = { minor, torchaudio: minor }
+          } else {
+            step.torchPair = null
+          }
         }
       }
     }

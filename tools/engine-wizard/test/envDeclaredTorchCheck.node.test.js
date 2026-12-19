@@ -268,3 +268,23 @@ test('问不到索引上的 torchaudio 版本时照原命令装，不猜版本',
   assert.ok(!step.some((a) => /^torch==/.test(a)),
     `问不到版本时不许猜一个钉上去：${step.join(' ')}`)
 })
+
+test('索引探测拿不到版本但环境里已装 torchaudio ⇒ 按已装版本对齐 torch', async () => {
+  const { root } = mkEngine('pinpair3', 'numpy\ntorch\ntorchaudio\n')
+  const ran = []
+  await envMod.runEnv({
+    id: 'pinpair3', root, execute: true, manifest: {},
+    backend: 'ipex', recommendedBackend: 'ipex',
+    runStep: async (step, rt, timeoutMs, argv) => {
+      ran.push(argv.slice())
+      return { ok: true, code: 'OK', status: 0, stdout: '', stderr: '' }
+    },
+    probeTorchPair: () => null,
+    probeTorchaudioVersion: () => ({ major: 2, minor: 8 }),
+    probeImport: (rt, id, mod) => ({ ok: true, mod, code: 'OK', detail: '' }),
+  })
+  const step = ran.find((a) => a.includes('torchaudio') && a.includes('--index-url'))
+  assert.ok(step, '换后端那一步仍要执行')
+  assert.ok(step.includes('torch==2.8.*'),
+    `重跑时环境里已有 torchaudio，torch 要钉到同一档：${step.join(' ')}`)
+})

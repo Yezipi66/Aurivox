@@ -416,3 +416,31 @@ test('限流不再静默：三处 API 端点都把限流如实报出来', () => 
   assert.strictEqual((src.match(/headers: githubHeaders\(\)/g) || []).length, 3,
     '三个 API 端点都要走同一个公共请求头')
 })
+
+test('可选依赖按组保留，且不计入运行时 dependencies', () => {
+  const py = [
+    '[project]',
+    'name = "speechkit"',
+    'dependencies = [',
+    '    "numpy>=1.26.0",',
+    ']',
+    '',
+    '[project.optional-dependencies]',
+    'cpu = [',
+    '    "torch>=2.2",',
+    '    "torchaudio>=2.2.0",',
+    ']',
+    'dev = ["pytest"]',
+    'zh = ["pypinyin>=0.40.0", "spacy_pkuseg>=1.0.1"]',
+    '',
+    '[tool.uv.sources]',
+    'torch = [',
+    '    { index = "pytorch-cpu", extra = "cpu" },',
+    ']',
+  ].join('\n')
+  const p = probePyproject(py)
+  assert.deepStrictEqual(p.dependencies, ['numpy>=1.26.0'])
+  assert.deepStrictEqual(p.optionalDependencies.cpu, ['torch>=2.2', 'torchaudio>=2.2.0'])
+  assert.deepStrictEqual(p.optionalDependencies.dev, ['pytest'])
+  assert.deepStrictEqual(p.optionalDependencies.zh, ['pypinyin>=0.40.0', 'spacy_pkuseg>=1.0.1'])
+})

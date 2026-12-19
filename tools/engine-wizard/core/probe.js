@@ -12,26 +12,44 @@ const TOML_LINE = {
 }
 
 function probePyproject (text) {
-  const out = { found: false, scripts: {}, srcRoot: null, dependencies: [] }
+  const out = { found: false, scripts: {}, srcRoot: null, dependencies: [], optionalDependencies: {} }
   if (typeof text !== 'string') return out
 
   let inScripts = false
   let inProject = false
   let inDeps = false
+  let inOptional = false
+  let optionalGroup = null
+
+  const pushSpec = (list, raw) => {
+    const spec = String(raw || '').replace(/,$/, '').trim().replace(/^["']|["']$/g, '')
+    if (spec) list.push(spec)
+  }
 
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
     if (!line || line.startsWith('#')) continue
 
-    if (/^\[project\.scripts\]$/.test(line)) { inScripts = true; continue }
+    if (/^\[project\.scripts\]$/.test(line)) {
+      inScripts = true; inOptional = false; optionalGroup = null; continue
+    }
     // 可选依赖（extras）不是运行时依赖：默认不装，不能算进 dependencies，
     //   否则 dev 组里的 pytest / black 会被当成「必须装上」。
-    if (/^\[project\.optional-dependencies\]/.test(line)) { inScripts = false; inDeps = false; continue }
-    if (/^dependencies\s*=\s*\[/.test(line)) { inDeps = true; inProject = false; continue }
-    if (/^\[project\.dependencies\]$/.test(line)) { inDeps = true; inProject = false; continue }
+    //   按组保留：上游把 Torch 系放在 cpu / cuda 这类组里时，第 2 步要按所选后端取。
+    if (/^\[project\.optional-dependencies\]/.test(line)) {
+      inScripts = false; inDeps = false; inOptional = true; optionalGroup = null
+      out.found = true
+      continue
+    }
+    if (/^dependencies\s*=\s*\[/.test(line)) {
+      inDeps = true; inProject = false; inOptional = false; continue
+    }
+    if (/^\[project\.dependencies\]$/.test(line)) {
+      inDeps = true; inProject = false; inOptional = false; continue
+    }
     if (/^optional-dependencies\s*=\s*\{/.test(line)) { inDeps = false; continue }
     if (/^\[/.test(line)) {
-      inScripts = false; inDeps = false
+      inScripts = false; inDeps = false; inOptional = false; optionalGroup = null
       if (/^\[project\]$/.test(line)) inProject = true
       out.found = true
       continue
@@ -42,10 +60,31 @@ function probePyproject (text) {
       if (m) out.scripts[m[1]] = { module: m[2], attr: m[3] }
       continue
     }
+    if (inOptional) {
+      const start = line.match(/^([A-Za-z0-9_.-]+)\s*=\s*\[(.*)$/)
+      if (start) {
+        optionalGroup = start[1]
+        if (!out.optionalDependencies[optionalGroup]) out.optionalDependencies[optionalGroup] = []
+        const rest = start[2]
+        if (rest.trim()) {
+          for (const m of rest.matchAll(/["']([^"']+)["']/g)) {
+            pushSpec(out.optionalDependencies[optionalGroup], m[1])
+          }
+        }
+        if (rest.includes(']')) optionalGroup = null
+        continue
+      }
+      if (optionalGroup) {
+        const m = line.match(TOML_LINE.deps)
+        if (m) pushSpec(out.optionalDependencies[optionalGroup], line)
+        if (/^\]/.test(line)) optionalGroup = null
+      }
+      continue
+    }
     if (inDeps) {
       // 只取「包名 + 版本约束」这一行（"torch>=2.5.0"，这行 TOML 惯例是裸字符串）
       const m = line.match(TOML_LINE.deps)
-      if (m) out.dependencies.push(line.replace(/,$/, '').replace(/^["']|["']$/g, ''))
+      if (m) pushSpec(out.dependencies, line)
       continue
     }
 
