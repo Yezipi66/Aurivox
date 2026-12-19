@@ -125,8 +125,11 @@ export default function EngineIdentity ({
   const hasErrors = !!(diag && diag.summary && diag.summary.errors > 0)
 
   const models = facts && facts.models
+  const noWeights = !!(facts && facts.noWeights)
   const weights = models === true
-    ? { tone: 'ok', text: t('Weights ready', '权重已就绪') }
+    ? (noWeights
+        ? { tone: 'ok', text: t('No local weights needed', '无需本地权重') }
+        : { tone: 'ok', text: t('Weights ready', '权重已就绪') })
     : models === false
       ? { tone: 'warn', text: t('Weights missing', '权重未下载完整') }
       : { tone: 'muted', text: t('Weights not checked', '权重未检查') }

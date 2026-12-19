@@ -267,6 +267,28 @@ test('权重目录都没有 ⇒ 三态的 null（说不出来），不糊成 fal
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
 
+test('显式 models.required: [] ⇒ 无需本地权重，没有权重目录也算做完', () => {
+  const root = mkdtempRoot()
+  try {
+    const d = mkEngine(root, 'e1', ['manifest.json'])
+    fs.writeFileSync(path.join(d, 'manifest.json'),
+      JSON.stringify({ id: 'e1', models: { required: [], hint: '云端合成' } }))
+    const s = IS.installState(root, 'e1', { spawnProbe: () => true })
+    assert.strictEqual(s.steps.models.ready, true)
+    assert.strictEqual(s.steps.models.no_local_weights, true)
+    assert.strictEqual(s.steps.models.why, 'not-required')
+    assert.strictEqual(s.steps_done.models, true)
+
+    // 没写 required 仍按未知处理，不能被当成「无需权重」。
+    fs.writeFileSync(path.join(d, 'manifest.json'),
+      JSON.stringify({ id: 'e1', models: { hint: '待声明' } }))
+    const omitted = IS.installState(root, 'e1', { spawnProbe: () => true })
+    assert.strictEqual(omitted.steps.models.ready, null)
+    assert.strictEqual(omitted.steps.models.no_local_weights, false)
+    assert.strictEqual(omitted.steps_done.models, false)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
 test('manifest.json 是坏 JSON ⇒ 不算打了勾（半个文件不是产物）', () => {
   const root = mkdtempRoot()
   try {

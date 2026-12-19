@@ -44,7 +44,7 @@ const formatElapsed = (s) => {
   return h ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`
 }
 
-export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath }) {
+export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath, noWeights }) {
   const { t, lang } = useT()
   const [r, setR] = React.useState(null)
   const [err, setErr] = React.useState(null)
@@ -1062,6 +1062,13 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
         </div>
       )}
 
+      {noWeights ? (
+        <div className="msg msg-info">
+          {t('This engine does not use local weights. Step 3 has nothing to download; continue to step 4.',
+            '该引擎不使用本地权重，第 3 步无需下载模型，可直接进入第 4 步。')}
+        </div>
+      ) : (
+        <>
       {/* 权重来源：三种入口同属一步动作，放在一个框里切换。
           引擎自带入口执行外部命令、落点由引擎决定；模型仓库与文件直链都把文件加入下方清单。 */}
       {id && (
@@ -1983,6 +1990,8 @@ export function StepModels ({ state, onChange, probe, prep, onFixId, weightsPath
               '从头重装本步：清除本步的下载记录，并删除权重目录里的文件，下一次下载会重新取。')}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   )

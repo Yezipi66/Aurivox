@@ -161,18 +161,22 @@ function runChecks (id, opts = {}) {
   try {
     const st = checkpointStatus(profile, { appDir: ROOT })
     const ready = st.ready
+    const noLocalWeights = st.no_local_weights === true
     out.checks.checkpoints = withMeta('checkpoints', {
       key: 'checkpoints',
       ready,
+      no_local_weights: noLocalWeights,
       ok: ready === true,
       note: ready === true
-        ? 'Every weights file named in the manifest is present.'
+        ? (noLocalWeights
+            ? 'This engine does not use local weights; there is nothing to check.'
+            : 'Every weights file named in the manifest is present.')
         : ready === false
           ? `The weights are incomplete. ${st.reasonEn || st.reason || 'the cause could not be determined'}`
           : `Weights status unknown: ${st.reasonEn || st.reason || 'the cause could not be determined'}. `
             + 'It can be called neither complete nor missing.',
       noteZh: ready === true
-        ? '名片声明的权重文件齐全。'
+        ? (noLocalWeights ? '该引擎不使用本地权重，无需检查。' : '名片声明的权重文件齐全。')
         : ready === false
           ? `模型权重不完整。${st.reason || '未能查明原因'}`
           : `模型权重状态未知：${st.reason || '未能查明原因'}。既不能判定为完整，也不能判定为缺失。`,

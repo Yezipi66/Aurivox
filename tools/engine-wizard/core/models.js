@@ -71,7 +71,9 @@ function describeModels (id, appDir) {
   }
 
   const notes = []
-  if (status.ready === true) {
+  if (status.no_local_weights) {
+    notes.push('该引擎不使用本地权重，无需下载。')
+  } else if (status.ready === true) {
     notes.push('名片声明的权重文件齐全。')
   } else if (status.ready === false) {
     notes.push(`模型权重不完整。${status.reason || '未能查明原因'}`)
@@ -82,29 +84,31 @@ function describeModels (id, appDir) {
     notes.push(`模型权重状态未知：${status.reason || '未能查明原因'}。既不能判定为完整，也不能判定为缺失。`)
   }
 
-  const src = (status.source) || {}
+  const src = status.no_local_weights ? {} : (status.source || {})
   const commands = []
-  if (src.url) {
-    notes.push(`模型主页：${src.url}`)
-  }
-  if (src.cwd) {
-    notes.push(`在 ${src.cwd} 下执行：`)
-  }
-  if (Array.isArray(src.command) && src.command.length) {
-    // 权威实现已经把 {checkpoints} 填成绝对路径了：直接用
-    commands.push(...src.command)
-  } else if (src.command) {
-    commands.push(String(src.command))
-  } else {
-    notes.push('Manifest 未声明 models.source.command，无命令可显示。'
-      + '请在 Manifest 中补充该命令，或按上游说明自行下载。')
-  }
+  if (!status.no_local_weights) {
+    if (src.url) {
+      notes.push(`模型主页：${src.url}`)
+    }
+    if (src.cwd) {
+      notes.push(`在 ${src.cwd} 下执行：`)
+    }
+    if (Array.isArray(src.command) && src.command.length) {
+      // 权威实现已经把 {checkpoints} 填成绝对路径了：直接用
+      commands.push(...src.command)
+    } else if (src.command) {
+      commands.push(String(src.command))
+    } else {
+      notes.push('Manifest 未声明 models.source.command，无命令可显示。'
+        + '请在 Manifest 中补充该命令，或按上游说明自行下载。')
+    }
 
-  // license_gate 是布尔（profile/models.js 的 parseModelsSource 写的是 `=== true`），
-  //   别把它的值当文字显示：那会是「true」两个字。
-  if (src.license_gate) {
-    notes.push(LICENSE_GATE_NOTE.zh
-      + '（Manifest 中 models.source.license_gate = true 即表示此意）')
+    // license_gate 是布尔（profile/models.js 的 parseModelsSource 写的是 `=== true`），
+    //   别把它的值当文字显示：那会是「true」两个字。
+    if (src.license_gate) {
+      notes.push(LICENSE_GATE_NOTE.zh
+        + '（Manifest 中 models.source.license_gate = true 即表示此意）')
+    }
   }
 
   //     where 下到哪（绝对路径，平台算的）
@@ -117,7 +121,7 @@ function describeModels (id, appDir) {
     have: !!(status.missing && !status.missing.includes(f)),
     need: true,
   }))
-  if (items.length === 0) {
+  if (items.length === 0 && !status.no_local_weights) {
     items.push({
       name: null,
       have: null,
@@ -144,6 +148,8 @@ function explainMissingInfo (profile) {
   const gaps = []
   const rt = profile && profile.runtime
   const md = (profile && profile.models) || {}
+  // 显式声明无需本地权重的引擎：没有权重落点与文件清单可缺。
+  if (md.no_local_weights === true) return gaps
 
   if (!rt || !rt.checkpoints) {
     gaps.push({

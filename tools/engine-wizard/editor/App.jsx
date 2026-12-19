@@ -163,7 +163,7 @@ export default function App () {
   //   权重是三态（齐了 / 缺了 / 说不出来），布尔装不下 ⇒ 单独存。
   //   第 2 步与第 3 步和第 4 步是并行的，所以这两个状态会自己变，
   //   第 4 步开着不动也能看到第 3 步下完了没有。
-  const [engineState, setEngineState] = React.useState({ env: null, models: null })
+  const [engineState, setEngineState] = React.useState({ env: null, models: null, noWeights: false })
   // id 可由调用方传入：刚克隆完时 wz.id 的 setState 还没生效，
   //   读闭包里的旧值会拿到空 id，一个勾都不亮。
   const reloadFacts = React.useCallback((idArg) => {
@@ -186,6 +186,7 @@ export default function App () {
         setEngineState({
           env: st && st.env ? st.env.done : null,
           models: st && st.models ? st.models.ready : null,
+          noWeights: !!(st && st.models && st.models.no_local_weights),
         })
       })
       .catch(() => { /* 端点调不通 ⇒ 一个勾都没有，不猜 */ })
@@ -221,6 +222,7 @@ export default function App () {
         setEngineState({
           env: st && st.env ? st.env.done : null,
           models: st && st.models ? st.models.ready : null,
+          noWeights: !!(st && st.models && st.models.no_local_weights),
         })
       })
       .catch(() => { if (alive) { setCheckpointsPath(null); setModelFiles(null) } })
@@ -244,6 +246,7 @@ export default function App () {
         setEngineState({
           env: st && st.env ? st.env.done : null,
           models: st && st.models ? st.models.ready : null,
+          noWeights: !!(st && st.models && st.models.no_local_weights),
         })
         return files
       })
@@ -399,6 +402,7 @@ export default function App () {
                   // 来不及看到「已克隆」的确认，界面会与刚发生的操作脱节。
                 }}
                 onNext={() => setPage('env')}
+                onReload={() => { reloadFacts(wz.id); reloadDirs() }}
                 // 撤销克隆 ⇒ 目录没了 ⇒ 重新判完成状态（facts.prepare 变 false，
                 // 「已克隆」区收起，回到命令区）。不跳页：第 1 步撤销后留在第 1 步重来。
                 onUndone={(id) => reloadFacts(id)}
@@ -425,6 +429,7 @@ export default function App () {
                 prep={prep}
                 onFixId={(id) => setWz((w) => (w.id === id ? w : { ...w, id }))}
                 weightsPath={facts.checkpoints_path}
+                noWeights={engineState.noWeights}
                 probe={prep.probe || null} />)}
             </div>
                 </fieldset>

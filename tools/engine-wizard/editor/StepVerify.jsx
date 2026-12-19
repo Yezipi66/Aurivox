@@ -874,8 +874,8 @@ export function StepVerify ({ id, escape, frame }) {
           {importFindings ? importFindings : status === 'ok' ? (
             <div className="field-hint">
               {key === 'checkpoints'
-                ? t('Every weights file named in the manifest is present.',
-                  '名片声明的权重文件齐全。')
+                ? t((check && check.note) || 'Every weights file named in the manifest is present.',
+                  (check && check.noteZh) || '名片声明的权重文件齐全。')
                 : key === 'env_shallow'
                   ? t('The interpreter, the entrypoint and verify.sys_path named in the manifest are on disk.',
                     '名片声明的解释器、推理入口与 verify.sys_path 都在盘上。')
