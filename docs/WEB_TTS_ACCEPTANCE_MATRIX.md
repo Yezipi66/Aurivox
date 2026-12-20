@@ -1,0 +1,66 @@
+# Web TTS 接受能力验收矩阵
+
+> 最后核对：2026-12-21
+>
+> 用途：以 `edge-tts` 为探针，验证平台对 Web TTS 这类无本地权重、以远端服务合成、可流式返回的引擎是否具备完整接受能力。
+>
+> 本矩阵只记录判据、证据来源和当前状态。待复验项不得写成通过，人工绕过项不得写成平台能力。
+
+## 口径
+
+- 真实上游：`rany2/edge-tts`。该仓库提供 CLI 与 Python API，是平台应接的来源。
+- 非目标：`travisvn/openai-edge-tts` 一类把 Edge TTS 包装成 HTTP 端口的项目。它没有提供新的 TTS 能力，不进入本矩阵。
+- 平台原则：所有引擎走同一个入口；平台核心不写具体引擎名；参数、能力、落点只由名片声明；适配器差异留在引擎目录。
+- 状态标记：
+  - `已具备[读码]`：链路在代码中存在，尚未在本轮实测。
+  - `待实测`：判据明确，但本轮尚未执行。
+  - `缺口`：当前流程不能原生完成，需要人工绕过或后续补齐。
+  - `不适用[读码]`：代码明确不支持，且不应支持。
+
+## 矩阵
+
+| 编号 | 能力项 | 通过判据 | 证据来源 | 当前状态 |
+|---|---|---|---|---|
+| W1 | 真实上游来源 | 名片指向 `rany2/edge-tts`；`upstream.commit` 为空时写明原因；不把 HTTP wrapper 当上游 | `engines/edge-tts/manifest.json` 的 `registration.upstream` | 已具备[读码] |
+| W2 | 统一入口 | 名片 `registration.environment.entry` 指向 `lib/engines/host.py`；`invocation.kind` 只取 `python` 或 `cli`；没有 `base_url` 专用管线 | `engines/edge-tts/manifest.json`、`lib/engines/hostProfile.js` | 已具备[读码] |
+| W3 | Python 调用形态 | `invocation.python` 声明模块、类、方法、`bind.text`、`returns=generator`、`generator_item=tuple_sr_audio` | `engines/edge-tts/manifest.json`、`lib/engines/host.py` | 已具备[读码] |
+| W4 | 上游适配层 | 引擎目录内存在薄适配器，把上游 Python API 的返回翻译成宿主认的采样率与音频帧；平台核心不含该翻译逻辑 | `engines/edge-tts/edge_tts_engine.py` | 已具备[读码] |
+| W5 | 适配器可复现 | 向导能生成或收纳适配器源码；从版本库重建后，名片指向的模块仍存在 | `tools/engine-wizard/core/clone.js` 只覆盖 git clone 流程 | 缺口 |
+| W6 | 无本地权重 | `models.required: []` 且不声明 `environment.checkpoints`；第 3 步明确显示无需本地权重，而不是空清单或缺失告警 | `engines/edge-tts/manifest.json`、`/wizard/download-entries` | 待实测 |
+| W7 | 第 1 步来源 | 向导能声明 PyPI-only、本地适配器、无仓库源码这一种来源；现有 git clone 流程不是唯一入口 | `tools/engine-wizard/core/clone.js` | 缺口 |
+| W8 | 参数单一事实 | `speaker`、`rate`、`volume`、`pitch` 只写在 `invocation.python.parameters[]`；投影后进入 `param_schema`、`param_keys`、`payload_keys`；`lib/` 与 9886 前端没有这些参数名 | `lib/engines/contract.js`、`lib/engines/parameterDeclaration.js`、`lib/engines/profile/paramSchema.js` | 已具备[读码] |
+| W9 | 引擎描述透出 | `/api/engines` 返回 `param_schema`、`streaming`、`input_modes`、`mapped_keys`、`language`、`pron` 等描述，前端据此决定控件是否出现 | `lib/routes/engines.js` 的 `describeEngine()` | 已具备[读码] |
+| W10 | 9886 动态面板 | 合成页按 `param_schema` 渲染常用与高级参数，按 `choices`、`source`、`allow_custom`、`only_when` 决定控件行为；没有写死引擎参数名 | `web/src/lib/engines.js`、`web/src/components/generate/paramPanelFromManifest.node.test.js` | 待实测 |
+| W11 | 请求参数透传 | `engine_params.<engine_id>` 进入 `synthesisService`，经 `assembleEnginePayload()` 按名片拼请求体；同名格子与平铺值采用同一口径 | `lib/services/synthesisService.js`、`lib/engines/payload.js` | 已具备[读码] |
+| W12 | 透明请求 | 界面展示的最终请求体来自实际组装结果，Web TTS 的自定义参数能在请求体中出现 | `web/src/components/generate/transparentRequest.node.test.js` | 待实测 |
+| W13 | broker 流式入口 | `/v1/audio/speech` 接受 `stream=true`；流式只支持引擎原生 `wav` 或 `ogg`；响应按块转发，不先合成完整文件 | `lib/routes/synthesis.js` | 已具备[读码] |
+| W14 | 流式与参数共存 | 同一次 `/v1/audio/speech` 请求同时带 `engine_id`、`stream=true`、`engine_params.<engine_id>`，引擎收到的参数与 9886 一致 | `lib/routes/synthesis.js`、`lib/services/synthesisService.js` | 待实测 |
+| W15 | A 级真跑 | 第 5 步以 A 级真合成验收，生成可解析 WAV；结果写入 `acceptance`，不是只检查命令退出码 | `tools/engine-wizard/core/verify.js`、`lib/engines/acceptance.js` | 待实测 |
+| W16 | A 级请求语义 | Web TTS 不要求参考音频；请求只包含平台文本与名片声明的调用参数；适配器不把云端调用伪装成本地推理 | `engines/edge-tts/manifest.json`、`lib/engines/verifyAudio.js` | 待实测 |
+| W17 | 无引擎名泄漏 | `lib/`、`server.js`、`web/` 不出现具体引擎名或私有参数名；守卫测试能拦住回退 | `web/src/components/broker/noHardcodedEngine.node.test.js`、`web/src/components/generate/paramPanelFromManifest.node.test.js` | 已具备[读码] |
+| W18 | 不引入 HTTP 专用形态 | 平台 `call.kind` 仍只有 `python` 与 `cli`；没有为 Web TTS 新增 `http` 形态或 `base_url` 专线 | `lib/engines/hostProfile.js`、`lib/engines/contract.js` | 不适用[读码] |
+| W19 | 能力泛化边界 | 参数声明和 9886 控件层不绑定音频；结果取回层若接图片或 chat/completion，需要补输出类型，但不应改参数与控件抽象 | `lib/engines/profile/paramSchema.js`、`web/src/lib/engines.js`、`lib/engines/host.py` | 已具备[读码] |
+
+## 当前结论
+
+- 平台核心链路具备接受 Web TTS 的抽象能力：统一入口、名片参数、9886 动态面板、请求透传、broker 流式转发、A 级验收均有代码落点。
+- 当前缺口集中在接入流程产品化：第 1 步没有 PyPI-only 或本地适配器来源，适配器源码不由向导生成或收纳。
+- 上一轮把 `edge-tts` 接成可用状态时，适配器由人工写入引擎目录，第 1 步与无权重状态靠手工绕过。该事实不计入平台能力。
+- 下一步只做两件事：复验 W6、W10、W12、W14、W15、W16；然后按缺口补 W5、W7。
+
+## 复验输入
+
+复验使用同一组输入，便于逐项对照：
+
+- 引擎：`edge-tts`
+- 文本：短中文句子与短英文句子各一条
+- 参数：`speaker`、`rate`、`volume`、`pitch` 各取一张名片声明的默认值
+- API：`/v1/audio/speech`，`stream=true`，`response_format=wav`
+- 判据：响应为分块传输，音频可解析为 WAV，请求体中的 Web TTS 自定义参数与 9886 所选值一致
+
+## 不接受的替代路径
+
+- 接 `travisvn/openai-edge-tts` 一类 HTTP wrapper，再让平台暴露 `http` 形态。
+- 为 `edge-tts` 在 `lib/`、`server.js`、`web/` 中写死参数名或分支。
+- 用 9886 前端流式代替 broker 层流式验收。
+- 以“命令执行完成”或“测试通过”代替第 5 步 A 级真跑。
