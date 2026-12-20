@@ -1,6 +1,6 @@
 # 引擎接入：方向与现状
 
-> 最后核对：2026-12-16
+> 最后核对：2026-12-20
 >
 > 分工：方向与当前现状（本文）· 已实现行为 [`ENGINE_ONBOARDING_CONTRACT.md`](./ENGINE_ONBOARDING_CONTRACT.md) · 流程 [`ENGINE_ADOPTION_FLOW.md`](./ENGINE_ADOPTION_FLOW.md)。
 
@@ -10,6 +10,7 @@
 
 1. **不改上游源码**
    - 现状：注册表目录即注册（扫 `engines/*/manifest.json`），平台代码不写死具体引擎名；通用宿主 `lib/engines/host.py` 同时支持 `python` 与 `cli` 两种调用形态，按名片反射/绑定或拼装命令行。`[读码]`
+   - 现状：`[实测]` GPT-SoVITS 推理侧已切到通用宿主形态，入口为 `lib/engines/host.py`，适配器与配置留在 `engines/gpt-sovits/`；平台侧 `lib/inference/` 已删除，不再保留单台引擎的常驻 HTTP 服务。远程无 GPU Debian 上经向导第 5 步 A 级真跑通过，产出 4.06 秒 32kHz WAV，`acceptance.status` 为 `pass`。
    - 边界：上游需在引擎目录内提供可调用入口或适配器（如 `python` 形态的模块/类/方法、`cli` 入口）；平台不修改上游源码，也不为单台引擎在 `lib/` 写分支。
 
 2. **源码 / 环境 / 权重分离**
