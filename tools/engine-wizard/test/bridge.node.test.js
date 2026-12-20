@@ -85,6 +85,16 @@ test('七个步骤的端点都在', () => {
   }
 })
 
+test('PyPI-only 来源端点已注册到向导服务', () => {
+  const m = require(F)
+  assert.strictEqual(typeof m.handlePypiSource, 'function', '少了 handlePypiSource')
+  const cfg = fs.readFileSync(
+    path.join(__dirname, '..', '..', '..', 'web', 'wizard.vite.config.mjs'),
+    'utf-8')
+  assert.match(cfg, /wb\.handlePypiSource/,
+    '端点有了但没注册：浏览器请求会穿透到 HTML fallback')
+})
+
 test('长前缀必须排在短前缀之前（/verify/checks 会被 /verify 吃掉）', () => {
   // 中间件是「第一个返回 true 的赢」，顺序错了长前缀永远匹配不上。
   // 路径：web/ 在项目根，不在 tools/ 下（写错了会 ENOENT）。

@@ -26,6 +26,7 @@ const { checks: verifyChecks, runChecks, runAudioCheck, persistAcceptance } = re
 const { reflectAndBuildAsync } = require('./paramsFromReflect')
 const { engineDirForRead, engineRoot } = require('./wizardRoot')
 const { validateId } = require('./save')
+const { preparePypiSource } = require('./pypiSource')
 const { listEnvironmentPackages } = require('./envPackages')
 const https = require('node:https')
 
@@ -961,6 +962,20 @@ function handleResolve (req, res) {
     if (err) { json(res, 400, { ok: false, code: 'BAD_JSON', error: err.message }); return }
     if (body.tooBig) { json(res, 413, { ok: false, error: 'body too big' }); return }
     json(res, 200, resolveEngine({ url: body.url, id: body.id }))
+  })
+  return true
+}
+
+// POST /wizard/pypi-source  PyPI-only 来源：写 requirements.txt，不克隆仓库。
+function handlePypiSource (req, res) {
+  if (req.method !== 'POST') return false
+  if (!req.url || !req.url.startsWith('/wizard/pypi-source')) return false
+  if (req.url.startsWith('/wizard/pypi-source/')) return false
+  readBody(req, (err, body) => {
+    if (err) { json(res, 400, { ok: false, code: 'BAD_JSON', error: err.message }); return }
+    if (body.tooBig) { json(res, 413, { ok: false, error: 'body too big' }); return }
+    const r = preparePypiSource({ id: body.id, spec: body.spec, execute: body.execute === true })
+    json(res, r.ok ? 200 : 400, r)
   })
   return true
 }
@@ -4016,7 +4031,7 @@ function handleResetProgress (req, res) {
 }
 
 module.exports = {
-  handleState, handleResolve, handleProbe, handleDeps, handleHardware,
+  handleState, handleResolve, handlePypiSource, handleProbe, handleDeps, handleHardware,
   handleClone, handleEnv, handleDownload, handleDownloadProgress, handleDownloadAttach, handleDownloadFiles, handleModels,
   handleDownloadManifest, handleDownloadFile, handleDownloadUrl, handleDownloadCancel, handleRunScript, handleHfToken, handleModelscopeToken,
   handleDownloadEntries, handleDownloadDir, handleFsBrowse, handlePickDir, handleEngineDownload,

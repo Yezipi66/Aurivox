@@ -10,6 +10,7 @@ import { folderName } from './folderName'
 import { cloneDone, canUndoClone } from './prepareState'
 import { postJson } from './postJson'
 import PrepareLocal from './PrepareLocal'
+import PreparePypi from './PreparePypi'
 
 /** 从链接里推断项目名：目录名留空时做灰字预览；真正的 id 来自 resolve 端点。 */
 /** 后端错误的双语文案表：键名 = 后端 code；新增错误时先放 core，再来这里加两行。 */
@@ -101,7 +102,12 @@ function licenseText (meta, t) {
 
 export default function StepPrepare ({ state, facts, factsId, onChange, onDone, onNext, prep, onPrep, onReload, onUndone, engineDirs }) {
   const { t } = useT()
-  const [sourceMode, setSourceMode] = React.useState(() => (state.id && !state.url ? 'local' : 'repo'))
+  const [sourceMode, setSourceMode] = React.useState(() => state.sourceKind || (state.id && !state.url ? 'local' : 'repo'))
+  const switchSource = (mode) => {
+    if (mode === sourceMode) return
+    setSourceMode(mode)
+    onChange({ sourceKind: mode })
+  }
   const [url, setUrl] = React.useState(state.url || '')
   // 目录名留空 = 跟随链接：框里显示的是链接推出来的灰字，换链接名字就跟着换。
   //   手写、或在下拉里选一台已有引擎，才把这个值固定下来（固定是可见的：框里有字）。
@@ -427,18 +433,25 @@ export default function StepPrepare ({ state, facts, factsId, onChange, onDone, 
     <div className="wz-stack">
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <button type="button" className={`btn btn-sm${sourceMode === 'repo' ? ' btn-primary' : ''}`}
-          onClick={() => setSourceMode('repo')}>
+          onClick={() => switchSource('repo')}>
           {t('GitHub repository', 'GitHub 仓库')}
         </button>
         <button type="button" className={`btn btn-sm${sourceMode === 'local' ? ' btn-primary' : ''}`}
-          onClick={() => setSourceMode('local')}>
+          onClick={() => switchSource('local')}>
           {t('Local directory', '本地目录')}
+        </button>
+        <button type="button" className={`btn btn-sm${sourceMode === 'pypi' ? ' btn-primary' : ''}`}
+          onClick={() => switchSource('pypi')}>
+          {t('PyPI package', 'PyPI 依赖')}
         </button>
       </div>
 
       {sourceMode === 'local' ? (
         <PrepareLocal state={state} facts={facts} factsId={factsId} engineDirs={engineDirs}
           onChange={onChange} onNext={onNext} onReload={onReload} />
+      ) : sourceMode === 'pypi' ? (
+        <PreparePypi state={state} facts={facts} factsId={factsId}
+          onChange={onChange} onDone={onDone} onNext={onNext} onReload={onReload} />
       ) : (
         <>
       {/* 两个输入框，一行。

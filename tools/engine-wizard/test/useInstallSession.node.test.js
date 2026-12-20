@@ -88,18 +88,28 @@ test('探测结果一段都不许落 localStorage（只有 sessionStorage）', a
   assert.ok(global.sessionStorage.size > 0, '⛔ sessionStorage 里没有会话段')
 })
 
-test('持久段里也只放用户输入与选择（url/id/cloneUrl/repoUrl + page）', async () => {
+test('持久段里也只放用户输入与选择（来源 / 依赖声明 / 目录 / 地址 + page）', async () => {
   freshStores()
   const m = await mod()
-  m.savePersist({ url: 'u', id: 'alpha', repoUrl: URL_A, cloneUrl: 'git@x' })
+  m.savePersist({ url: 'u', id: 'alpha', repoUrl: URL_A, cloneUrl: 'git@x',
+    sourceKind: 'pypi', pypiSpec: 'edge-tts==6.1.19' })
   m.savePage('env')
   const keys = [...global.localStorage.data.keys()].sort()
   // 只有两个键：持久状态 + 当前展开哪一步，没有第三个
   assert.deepStrictEqual(keys, [m.NS + 'step', m.NS + 'wz'],
     `⛔ 持久段多出了键：${keys.join(', ')}`)
   assert.deepStrictEqual(m.loadPersist(),
-    { url: 'u', id: 'alpha', cloneUrl: 'git@x', repoUrl: URL_A })
+    { url: 'u', id: 'alpha', cloneUrl: 'git@x', repoUrl: URL_A,
+      sourceKind: 'pypi', pypiSpec: 'edge-tts==6.1.19' })
   assert.strictEqual(m.loadPage(), 'env')
+})
+
+test('来源标记只认三种已知值，未知值回到未选择', async () => {
+  freshStores()
+  const m = await mod()
+  m.savePersist({ sourceKind: 'unknown', pypiSpec: 123 })
+  assert.strictEqual(m.loadPersist().sourceKind, '')
+  assert.strictEqual(m.loadPersist().pypiSpec, '')
 })
 
 test('孤儿键 tf.v1.wizard.repo 被一次性清掉', async () => {

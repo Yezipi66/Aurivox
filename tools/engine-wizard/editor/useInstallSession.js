@@ -64,13 +64,17 @@ export function purgeOrphanKeys () {
 
 const PERSIST_KEY = NS + 'wz'
 
-export const PERSIST_SHAPE = { url: '', id: '', cloneUrl: '', repoUrl: '' }
+export const PERSIST_SHAPE = {
+  url: '', id: '', cloneUrl: '', repoUrl: '', sourceKind: '', pypiSpec: '',
+}
 
 export function loadPersist () {
   const v = read('localStorage', PERSIST_KEY)
   if (!v || typeof v !== 'object') return { ...PERSIST_SHAPE }
+  const sourceKind = ['repo', 'local', 'pypi'].includes(v.sourceKind) ? v.sourceKind : ''
   return { ...PERSIST_SHAPE, url: v.url || '', id: v.id || '',
-    cloneUrl: v.cloneUrl || '', repoUrl: v.repoUrl || '' }
+    cloneUrl: v.cloneUrl || '', repoUrl: v.repoUrl || '',
+    sourceKind, pypiSpec: typeof v.pypiSpec === 'string' ? v.pypiSpec : '' }
 }
 
 /** 写持久段。patch 只写给出的键，其余沿用已存的值。 */

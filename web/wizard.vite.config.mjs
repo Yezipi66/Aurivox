@@ -58,7 +58,7 @@ function validatePlugin () {
   //      与 handleValidate 互换位置不影响 params 路由。
   const HANDLERS = [
     handleSpec, handleRead,
-    wb.handleState, wb.handleResolve, wb.handleProbe, wb.handleDeps, wb.handleHardware,
+    wb.handleState, wb.handleResolve, wb.handlePypiSource, wb.handleProbe, wb.handleDeps, wb.handleHardware,
     wb.handleClone, wb.handleCloneCancel, wb.handleCloneRemove, wb.handleEnvCancel,
     wb.handleEnvPackages, wb.handleEnv, wb.handleModels,
     wb.handleVerifyChecks, wb.handleVerifyAudioStream, wb.handleVerifyAudio,
