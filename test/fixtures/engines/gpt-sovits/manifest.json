@@ -1,5 +1,5 @@
 {
-  "contract_version": 3,
+  "contract_version": 4,
   "registration": {
     "id": "gpt-sovits",
     "label": "GPT-SoVITS",
@@ -27,19 +27,15 @@
         "name": "gpt",
         "label": "GPT",
         "param": "gpt_model",
-        "applies_at": "call",
-        "switch": { "endpoint": "/set_gpt_weights", "query": "weights_path" }
+        "applies_at": "call"
       },
       {
         "name": "sovits",
         "label": "SoVITS",
         "param": "sovits_model",
-        "applies_at": "call",
-        "switch": { "endpoint": "/set_sovits_weights", "query": "weights_path" }
+        "applies_at": "call"
       }
     ],
-    "default_base_url": "http://127.0.0.1:9880",
-    "base_url_env": "GPT_SOVITS_BASE_URL",
     "max_chars": 45,
     "max_chars_source": "estimated",
     "timeout_ms": 300000,
@@ -68,45 +64,29 @@
     },
     "environment": {
       "python": "engines/gpt-sovits/.venv",
-      "entry": "../../lib/inference/infer_server.py",
-      "args": [
-        "-a",
-        "{host}",
-        "-p",
-        "{port}",
-        "-c",
-        "{root}/lib/inference/tts_infer.yaml"
-      ],
+      "entry": "../../lib/engines/host.py",
       "checkpoints": "models/tts/gpt-sovits",
-      "ready_endpoint": "/",
+      "ready_endpoint": "/health",
       "ready_timeout_ms": 180000,
       "ready_timeout_ms_source": "estimated",
       "preload": false,
       "verify": {
         "sys_path": [
-          "engines/gpt-sovits/infer",
-          "engines/gpt-sovits"
+          "engines/gpt-sovits",
+          "engines/gpt-sovits/infer"
         ],
         "imports": [
           {
-            "module": "TTS",
-            "class": "TTS",
+            "module": "host_adapter",
+            "class": "GSVHostAdapter",
             "methods": [
-              "run",
-              "set_ref_audio",
-              "init_t2s_weights",
-              "init_vits_weights"
+              "run"
             ]
-          },
-          {
-            "module": "TTS",
-            "class": "TTS_Config"
           }
         ]
       },
       "cwd": "."
     },
-
     "_comment_language": [
       "语种这一格：落点叫什么、能吃哪几个值。",
       "",
@@ -127,15 +107,32 @@
       "param": "text_lang",
       "default": "auto_zh_ja_yue",
       "choices": [
-        { "value": "auto_zh_ja_yue", "label": "Auto" },
-        { "value": "all_zh", "label": "Mandarin (普通话)" },
-        { "value": "all_yue", "label": "Cantonese (粤语)" },
-        { "value": "all_ja", "label": "Japanese (日本語)" },
-        { "value": "en", "label": "English" },
-        { "value": "all_ko", "label": "Korean (한국어)" }
+        {
+          "value": "auto_zh_ja_yue",
+          "label": "Auto"
+        },
+        {
+          "value": "all_zh",
+          "label": "Mandarin (普通话)"
+        },
+        {
+          "value": "all_yue",
+          "label": "Cantonese (粤语)"
+        },
+        {
+          "value": "all_ja",
+          "label": "Japanese (日本語)"
+        },
+        {
+          "value": "en",
+          "label": "English"
+        },
+        {
+          "value": "all_ko",
+          "label": "Korean (한국어)"
+        }
       ]
     },
-
     "_comment_pron": [
       "读音这一格：这台引擎收读音的形状。",
       "",
@@ -153,7 +150,9 @@
       "这里填的是平台的记法词（界面用它决定「读法」那一栏长什么样），不是引擎文档里的名字。"
     ],
     "pron": {
-      "modes": ["overrides"],
+      "modes": [
+        "overrides"
+      ],
       "notation": {
         "zh": "pinyin",
         "yue": "jyutping",
@@ -164,7 +163,7 @@
     }
   },
   "invocation": {
-    "kind": null,
+    "kind": "python",
     "param_keys": [
       "format",
       "split",
@@ -531,6 +530,137 @@
         "min": 1,
         "max": 16
       }
+    },
+    "python": {
+      "module": "host_adapter",
+      "class": "GSVHostAdapter",
+      "method": "run",
+      "init_args": {
+        "checkpoints": "{checkpoints}"
+      },
+      "bind": {
+        "text": "text",
+        "ref_audio": "ref_audio_path",
+        "ref_text": "prompt_text"
+      },
+      "returns": "generator",
+      "generator_item": "tuple_sr_audio",
+      "pack_kwargs_as": "inputs",
+      "seed": "none",
+      "preimport_env": {
+        "KMP_DUPLICATE_LIB_OK": "TRUE",
+        "bert_path": "{checkpoints}/chinese-roberta-wwm-ext-large"
+      },
+      "preimport_modules": [
+        "librosa",
+        "torch"
+      ],
+      "append_sys_path": [
+        "{engine_dir}",
+        "{engine_dir}/infer"
+      ],
+      "weight_setters": {
+        "gpt_model": {
+          "method": "init_t2s_weights",
+          "arg": "weights_path"
+        },
+        "sovits_model": {
+          "method": "init_vits_weights",
+          "arg": "weights_path"
+        }
+      },
+      "params": {
+        "call_time": [
+          "format",
+          "split",
+          "max_chars",
+          "concat",
+          "silence_ms",
+          "reference_text",
+          "aux_ref_audio_paths",
+          "temperature",
+          "top_k",
+          "top_p",
+          "repetition_penalty",
+          "text_split_method",
+          "speed_factor",
+          "gpt_model",
+          "sovits_model",
+          "text_lang",
+          "prompt_lang",
+          "batch_size",
+          "batch_threshold",
+          "split_bucket",
+          "fragment_interval",
+          "parallel_infer",
+          "sample_steps",
+          "if_sr",
+          "super_sampling",
+          "media_type",
+          "streaming_mode",
+          "overlap_length",
+          "min_chunk_length",
+          "pron_overrides",
+          "auto_base_lang",
+          "lang_overrides",
+          "engine_batch",
+          "voice_label"
+        ]
+      },
+      "payload_keys": [
+        "text",
+        "text_lang",
+        "ref_audio_path",
+        "aux_ref_audio_paths",
+        "prompt_text",
+        "prompt_lang",
+        "top_k",
+        "top_p",
+        "temperature",
+        "repetition_penalty",
+        "seed",
+        "speed_factor",
+        "text_split_method",
+        "batch_size",
+        "batch_threshold",
+        "split_bucket",
+        "fragment_interval",
+        "parallel_infer",
+        "sample_steps",
+        "if_sr",
+        "super_sampling",
+        "media_type",
+        "streaming_mode",
+        "overlap_length",
+        "min_chunk_length",
+        "pron_overrides",
+        "auto_base_lang",
+        "lang_overrides"
+      ],
+      "defaults": {
+        "top_k": 15,
+        "top_p": 1,
+        "temperature": 1,
+        "text_split_method": "cut5",
+        "batch_size": 4,
+        "batch_threshold": 0.75,
+        "split_bucket": true,
+        "speed_factor": 1,
+        "fragment_interval": 0.3,
+        "media_type": "wav",
+        "streaming_mode": false,
+        "parallel_infer": true,
+        "repetition_penalty": 1.35,
+        "seed": -1
+      },
+      "defaults_env": {
+        "batch_size": {
+          "var": "AURIVOX_TTS_BATCH_SIZE",
+          "type": "int",
+          "min": 1,
+          "max": 16
+        }
+      }
     }
   },
   "_comment_contract": [
@@ -699,12 +829,14 @@
     "⛔ 别再把这两个数字混在一起讨论：它们不是同一个问题的两种意见，",
     "是两个场景各自正确的答案。"
   ],
-  "_comment_default_base_url": "推理服务默认监听处；可被 io.engine 节点的 base_url 覆盖。",
+  "_comment_default_base_url": [
+    "老形态（自带常驻 HTTP 服务）的默认监听处。架构债还清后改走通用宿主 stdio，",
+    "不再有常驻地址，这个键已从 registration 删除。别加回来。"
+  ],
   "_comment_base_url_env": [
-    "⭐ manifest.json 自己指定「哪个环境变量能覆盖我的地址」，平台不认识任何具体变量名。",
-    "这一行的存在，是为了让历史环境变量 GPT_SOVITS_BASE_URL 继续有效，",
-    "同时不用把 GPT_SOVITS 这几个字写进 lib/。优先级：env > 本 manifest.json。",
-    "下游引擎想要同样的能力，自己写一行就有，不用求我们改代码。"
+    "老形态里覆盖常驻地址的环境变量声明（历史名 GPT_SOVITS_BASE_URL）。",
+    "架构债还清后引擎由通用宿主按需拉起、走 stdio，没有常驻地址可覆盖，",
+    "这个键与 default_base_url 一并删除。"
   ],
   "_comment_legacy_default_removed": [
     "⭐ 2026-08-31（刀 A1）：这里过去有 \"legacy_default\": true —— 意思是",
@@ -727,59 +859,28 @@
     "  照着那行注释搬会把全体用户的分段长度从 45 悄悄改成 30。"
   ],
   "_comment_runtime": [
-    "⭐ 这一段在 2026-08-24 之前是 null —— 因为 GPT-SoVITS 的进程是",
-    "tools/scripts/start.ps1 直接起的，manifest.json 说了不算。这正是契约 §9 记的那",
-    "笔账：平台的启动脚本里写死了这一台引擎的知识。",
+    "⭐ 架构债已于 2026-12-20 还清：这台引擎从\"自带常驻 HTTP 服务 infer_server.py\"",
+    "迁到\"通用宿主 host.py 托管 + host_adapter.py 适配层\"。判据是 invocation.kind=python",
+    "且 invocation.python 分支齐全——host.py 认这一支，读不到它 A 级就起不来。",
     "",
-    "⛔⛔ 2026-08-27 更正：这条注释原先写「entry 的 `../../` 就是这笔账的",
-    "可见形态 —— 别的引擎入口在自己目录里，只有 GPT-SoVITS 指到平台」。",
-    "通用宿主落地之后**那个判别法失效了**：走宿主的引擎（indextts2、以及",
-    "_TEMPLATE）entry 也是 `../../lib/engines/host.py`，同样两个点点。",
-    "⇒ 别再拿 `../../` 认「谁欠着账」。今天真正的判别法是**有没有 call 段**：",
-    "  有 call 段 = 由通用宿主托管（entry 指 host.py，是终局形态）；",
-    "  没有 call 段 = 引擎自带常驻服务，自己的入口（本引擎就是这种）。",
+    "迁移时一起落地的：",
+    "  entry 指向 ../../lib/engines/host.py（通用宿主，走 stdio，不占固定端口）；",
+    "  ready_endpoint 从 \"/\" 改成宿主提供的 \"/health\"；",
+    "  default_base_url / base_url_env / weights[].switch 删除（stdio 下没有常驻地址可打）；",
+    "  权重热切换从 HTTP /set_*_weights 改成 call.weight_setters（随请求送宿主）；",
+    "  args 删除（宿主自己管端口与启动参数，SHARED_HOST_ARGS 由 profile 自动补）。",
     "",
-    "⚠ 账本身**一分没还**：infer_server.py 还躺在平台的 lib/inference/ 下，",
-    "  它应该搬进 engines/gpt-sovits/。只是这笔账现在不体现在 `../../` 上，",
-    "  体现在「入口路径跑出了自己的引擎目录」这件事上。它一天还在，",
-    "  账就一天没还完。",
+    "infer_server.py 的平台专用逻辑（逐音素校对、配置自愈、别名折叠、",
+    "pron_overrides 生命周期、NLTK 数据自愈、空壳目录清理）全部收进 host_adapter.py；",
+    "两份纯函数 config_repair / alias_fold 与活动配置 tts_infer.yaml 随引擎搬进本目录，",
+    "平台的 lib/inference/ 已整个删除。",
     "",
     "python: 这台引擎自己的 .venv（engines/gpt-sovits/.venv），相对项目根。",
-    "  ⭐ 2026-09-29 从「根 venv」搬过来。这是 C12 那笔欠账的兑现：",
-    "  Owner 2026-08-25 原话「Aurivox 要成为平台，而不是一个基于 GPT-SoVITS 的",
-    "  项目；根环境里住着一台引擎，本身就是后者的物证」。",
-    "  ⭐ 搬过来之后 GSV 与 IndexTTS2 地位相同：各住各的 .venv，版本互相独立",
-    "  （GSV 要 torch 2.2+cu121，IndexTTS2 要 2.8+cu128，物理上无法共存）。",
-    "  ⚠ 同一句话也提醒那笔还没还的账：infer_server.py 仍然躺在平台的",
-    "  lib/inference/ 下，它应该搬进 engines/gpt-sovits/（SCOPE §2 / E3）。",
+    "  GSV 与 IndexTTS2 各住各的 .venv，版本互相独立（torch 2.2 与 2.8 物理上无法共存）。",
     "",
-    "ready_endpoint 是 \"/\" 不是 \"/health\" —— infer_server.py:525 的",
-    "  @APP.get(\"/\") 函数名就叫 health，server.js 一直拿它做探活。别照着",
-    "  IndexTTS2 的 manifest.json 抄成 /health，那个地址在这台引擎上不存在。",
-    "",
-    "verify 的模块/类/方法名是从 infer_server.py 读出来的，不是编的：",
-    "  :184 from TTS import TTS, TTS_Config",
-    "  :490 run / :587 set_ref_audio / :599 init_t2s_weights /",
-    "  :611 init_vits_weights —— 平台真正用到的就这四个。",
-    "  sys_path 两条对应 infer_server.py:51-52 的两个 sys.path.insert；",
-    "  少任何一条，from TTS import 都会失败。",
-    "",
-    "⭐ 2026-08-25（第 2c 步）新增 args / cwd —— 这两行逐字等于搬家前",
-    "  tools/scripts/start.ps1 里的：",
-    "    :283 $engineArgs = @($ENGINE_SCRIPT,'-a',$ENGINE_HOST,'-p',\"$ENGINE_PORT\",'-c',$ENGINE_CFG)",
-    "    :284 -WorkingDirectory $BASE_DIR",
-    "  一个参数没加、没减、没换顺序。它们在脚本里的时候，是**平台的启动器**",
-    "  知道 GPT-SoVITS 的命令行长什么样；写到这里之后，脚本只管把 manifest.json 说的",
-    "  东西起起来。",
-    "",
-    "  ⚠ 入口脚本本身不写进 args —— 它是 entry，由平台拼在最前面。",
-    "  {host} / {port} 由平台在解决完端口冲突之后填。",
-    "  {root} 是项目根：-c 指的 tts_infer.yaml 今天在 lib/inference/ 下，",
-    "  第 3 步它会跟着 infer_server.py 一起搬进本目录，届时这一行改成",
-    "  \"{engine_dir}/tts_infer.yaml\" —— 和上面 entry 那个 ../../ 是同一笔账。",
-    "",
-    "cwd \".\" = 项目根，等于搬家前的 -WorkingDirectory $BASE_DIR。",
-    "  ⛔ 别改成 {engine_dir}：infer_server.py 里有相对 CWD 的路径。"
+    "cwd \".\" = 项目根：host_adapter.py 里的路径相对化依赖这个基准。",
+    "  ⛔ 别改成 {engine_dir}：上游 TTS_Config 的 GPT_SoVITS/configs/ 与若干路径",
+    "  都按项目根解析，adapter 构造完会调 _sweep_upstream_shell_dir() 收掉空壳。"
   ],
   "_comment_capabilities": [
     "⛔ 这里原本写着 hot_swap_models=true。2026-08-30 退休、整行删掉。",

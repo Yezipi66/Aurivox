@@ -149,8 +149,8 @@ Owner 2026-09-29 提出「解析上游 `--help` 自动填字段」。**实测两
 | **互斥组**（`--fp16\|--no-fp16` ⇒ `boolean_optional` 的证据） | ❌ | ✅ |
 | **覆盖 GSV** | ✅ | ❌ **完全失效** |
 
-**GSV 的 `infer_server.py --help` 只有 3 个服务启动参数，推理参数一个都没有**
-——它们走 HTTP request body，不在 argparse 里。
+**GSV 的推理服务 `--help` 只有 3 个服务启动参数，推理参数一个都没有**
+：它们走 HTTP request body，不在 argparse 里。
 
 ⇒ 两条硬结论（将来做的时候别再测一遍）：
 1. **`--help` 方案必须能回落到反射**，不能只做 `--help`。

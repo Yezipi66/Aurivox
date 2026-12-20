@@ -107,8 +107,10 @@ ENTRIES = [
     ("pipeline/uvr5/webui.py", ["vendor", "pipeline/uvr5"]),
     ("pipeline/asr/funasr_asr.py", ["vendor", "pipeline/asr"]),
     ("pipeline/asr/fasterwhisper_asr.py", ["vendor", "pipeline/asr"]),
-    # 推理服务端（tools/cli/start.js 启动它）及其搜索根
-    ("lib/inference/infer_server.py", [GSV_INFER]),
+    # 通用宿主适配层（架构债还清后，infer_server.py 的角色由它承接）。
+    # 搜索根含 GSV 根（host_adapter.py 自己、config_repair/alias_fold 同目录）、
+    # infer（TTS 模块）与 gsv_code（裸 utils 反序列化的落点）。
+    ("engines/gpt-sovits/host_adapter.py", [GSV, GSV_INFER, GSV_CODE]),
 ]
 
 def firstidx(events, kind):
