@@ -468,6 +468,84 @@ function optionalTorchSpecs (dir, guess, backend) {
   return null
 }
 
+// 仅 GPU 后端可用的包：在无显卡机器上要么装不上、要么 import 时缺 CUDA 库，
+//   体积还大（TensorRT 系单包就上百 MB 到 GB）。上游常按 sys_platform == 'linux'
+//   把它们写进依赖表，与有没有显卡无关，CPU 后端要主动跳过。
+const GPU_ONLY_NAMES = new Set([
+  'deepspeed', 'onnxruntime-gpu', 'onnxruntime-directml', 'xformers',
+  'flash-attn', 'flash-attention', 'triton', 'pytorch-triton',
+  'bitsandbytes', 'cuda-python', 'pynvml', 'nvidia-ml-py',
+])
+// GPU 版 onnxruntime 在 CPU 后端换成 CPU 版：导入名同为 onnxruntime，
+//   只是链接的库不同。版本约束照搬（onnxruntime-gpu==1.18.0 → onnxruntime==1.18.0）。
+const CPU_COUNTERPARTS = { 'onnxruntime-gpu': 'onnxruntime', 'onnxruntime-directml': 'onnxruntime' }
+
+function isGpuOnlyPackage (name) {
+  const n = normName(name)
+  return GPU_ONLY_NAMES.has(n) || n.startsWith('tensorrt') || n.startsWith('nvidia-') ||
+    n.startsWith('cupy') || n.startsWith('cuda-')
+}
+
+/**
+ * 上游清单里的原始 spec（保留 `; sys_platform == ...` 环境标记）。
+ *   declaredSpecs 对 requirements 路线会剥掉标记，判「这条在当前平台装不装」
+ *   不能拿剥过标记的那份：darwin/win32 专用的 onnxruntime 会被当成 linux 已声明。
+ */
+function specsWithMarkers (dir, guess, route) {
+  const from = guess && guess.from
+  if (!from || isOpaqueBuildConfig(from)) return []
+  let text = ''
+  try { text = fs.readFileSync(path.join(dir, from), 'utf8') } catch (e) { return [] }
+  if (route === 'lock' || /uv\.lock$/i.test(from)) {
+    try { text = fs.readFileSync(path.join(dir, 'pyproject.toml'), 'utf8') } catch (e) { return [] }
+    return require('./probe').probePyproject(text).dependencies || []
+  }
+  if (route === 'pyproject' || /pyproject\.toml$/i.test(from)) {
+    return require('./probe').probePyproject(text).dependencies || []
+  }
+  return text.split(/\r?\n/)
+    .map((l) => l.replace(/#.*$/, '').trim())
+    .filter((l) => l && !l.startsWith('-') && !/^(?:git\+|https?:|file:|\.{1,2}[\\/])/i.test(l))
+}
+
+/**
+ * CPU 后端下从上游清单里挑出要跳过的 GPU 专属包，以及要改装的 CPU 对应包。
+ *   只对生效后端为 CPU 时生效；CUDA / ROCm 等后端保持上游清单原样。
+ *   只看当前平台标记成立的条目（sys_platform == 'linux' 在 Windows 上本就不装）。
+ *
+ * @returns {{skip:string[], extras:string[]}}
+ */
+function cpuGpuOnlyAdjustments (dir, guess, route, ch, recommended) {
+  const target = ch.backend || recommended
+  if (target !== 'cpu') return { skip: [], extras: [] }
+  const plat = ch.platform || process.platform
+  const specs = specsWithMarkers(dir, guess, route)
+  const skip = []
+  const extras = []
+  const hasCpuOnnx = specs.some((s) => {
+    const semi = s.indexOf(';')
+    return specName(s) === 'onnxruntime' &&
+      markerAllowsPlatform(semi >= 0 ? s.slice(semi + 1) : '', plat)
+  })
+  const added = new Set()
+  for (const s of specs) {
+    const semi = s.indexOf(';')
+    const marker = semi >= 0 ? s.slice(semi + 1) : ''
+    if (!markerAllowsPlatform(marker, plat)) continue
+    const name = specName(s)
+    if (!name || ch.exclude.has(name) || !isGpuOnlyPackage(name)) continue
+    skip.push(name)
+    const cpuName = CPU_COUNTERPARTS[name]
+    if (cpuName && !hasCpuOnnx && !added.has(cpuName)) {
+      added.add(cpuName)
+      const raw = (semi >= 0 ? s.slice(0, semi) : s).trim()
+      const at = raw.search(/[<>=!~\[@\s]/)
+      extras.push(cpuName + (at >= 0 ? raw.slice(at) : ''))
+    }
+  }
+  return { skip, extras }
+}
+
 function pipRoute (dir, guess, ch, recommended, route, write, optionalTorch) {
   const target = ch.backend || recommended
   let torch = []
@@ -753,15 +831,21 @@ function applyInstallChoices (dir, guess, input = {}) {
     : argv[0] === 'conda' ? 'conda'
       : argv.includes('-e') ? 'pyproject'
         : argv.includes('-r') ? 'requirements' : 'other'
-  const summary = { supported: route !== 'conda' && route !== 'other',
-    backend: ch.backend, excluded: [...ch.exclude],
-    upgradeTorch: ch.upgradeTorch,
-    versionOverrides: { ...ch.versionOverrides } }
   // 本机推荐的后端：使用者没选后端时也要知道是哪一个。
   //   否则判 torch 版本那一步没有后端可比 ⇒ 判不出来 ⇒ torch 系不被改写
   //   ⇒ 界面显示的是上游那个版本、实际装进去的是另一个版本（两处不一致）。
   //   探测口径与 suggestTorchUpgrade 相同（本机 GPU 推出来的推荐后端）。
   const recommended = input.recommendedBackend || detectRecommended()
+  // CPU 后端跳过上游清单里的 GPU 专属包，并改装 CPU 对应包（如 onnxruntime）。
+  //   写进 ch.exclude 后，主安装命令的 --excludes 与界面「不安装」清单自然一致。
+  const auto = (route === 'conda' || route === 'other')
+    ? { skip: [], extras: [] }
+    : cpuGpuOnlyAdjustments(dir, guess, route, ch, recommended)
+  for (const n of auto.skip) ch.exclude.add(n)
+  const summary = { supported: route !== 'conda' && route !== 'other',
+    backend: ch.backend, excluded: [...ch.exclude],
+    upgradeTorch: ch.upgradeTorch,
+    versionOverrides: { ...ch.versionOverrides } }
   // 主依赖里没有 Torch 系、而上游把 Torch 放在按后端划分的可选依赖组里时，
   //   选中的后端决定装哪一组：否则界面上的后端选择对这类引擎没有效果。
   const declared = declaredSpecs(dir, guess, route)
@@ -783,7 +867,7 @@ function applyInstallChoices (dir, guess, input = {}) {
     }
     const r = upgradeTorchRoute(dir, guess, ch, recommended, route, input.execute === true)
     if (!r.guess) return r
-    return { guess: r.guess, choices: { ...summary, applied: true }, specs: r.specs }
+    return { guess: r.guess, choices: { ...summary, applied: true }, specs: r.specs, autoExtras: auto.extras }
   }
   // 选依赖版本 ⇒ 走改写清单那条路线（改清单，不是排除）。
   //   它排在换后端那条路线前面：选版本是使用者明确表达的一次选择。
@@ -799,7 +883,7 @@ function applyInstallChoices (dir, guess, input = {}) {
     const r = versionOverrideRoute(dir, guess, ch, recommended, route, input.execute === true,
       input.pythonVersion)
     if (!r.guess) return r
-    return { guess: r.guess, choices: { ...summary, applied: true }, specs: r.specs }
+    return { guess: r.guess, choices: { ...summary, applied: true }, specs: r.specs, autoExtras: auto.extras }
   }
   // 只有真正会改变安装来源的后端选择才算改动：所选后端与 PyPI 默认给的那一档
   //   相同时（Windows 为 CPU，Linux 为 CUDA），主安装命令无需改写；仍按「已改动」
@@ -816,18 +900,18 @@ function applyInstallChoices (dir, guess, input = {}) {
         argv.push(guess.argv[i])
       }
       return { guess: { ...guess, argv, alternative: null },
-        choices: { ...summary, applied: false }, specs: upstreamSpecs(dir, guess) }
+        choices: { ...summary, applied: false }, specs: upstreamSpecs(dir, guess), autoExtras: auto.extras }
     }
     // 没有要改的版本时，界面照样要显示「最终要装的那条 spec」。
     //   这一份就是上游原文（没改过就是它），但仍由后端给，
     //   免得界面与后端各认一份、各拼一条出来。
-    return { guess, choices: { ...summary, applied: false }, specs: upstreamSpecs(dir, guess) }
+    return { guess, choices: { ...summary, applied: false }, specs: upstreamSpecs(dir, guess), autoExtras: auto.extras }
   }
 
   const r = route === 'lock' ? lockRoute(dir, guess, ch, recommended)
     : pipRoute(dir, guess, ch, recommended, route, input.execute === true, optionalTorch)
   if (!r.guess) return r
-  return { guess: r.guess, choices: { ...summary, applied: true }, specs: upstreamSpecs(dir, guess) }
+  return { guess: r.guess, choices: { ...summary, applied: true }, specs: upstreamSpecs(dir, guess), autoExtras: auto.extras }
 }
 
 /**

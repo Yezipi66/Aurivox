@@ -173,7 +173,7 @@ function withSyncPython (argv, version) {
   return [...argv, '--python', String(version)]
 }
 
-function buildSteps ({ argv, cwdRel, alt, venv, sync, targetPython, altPython, specs, specNames, extras }) {
+function buildSteps ({ argv, cwdRel, alt, venv, sync, targetPython, altPython, specs, specNames, extras, autoExtras }) {
   const steps = []
   if (venv && Array.isArray(venv.argv)) {
     steps.push({
@@ -212,6 +212,20 @@ function buildSteps ({ argv, cwdRel, alt, venv, sync, targetPython, altPython, s
       why: 'Install the Torch build matching this machine backend, '
         + 'into this engine\'s own environment.',
       whyZh: '把本机后端对应的 Torch 装进该引擎自己的环境。',
+    })
+  }
+  // CPU 后端跳过了上游清单里的 GPU 专属包时，补装它们的 CPU 对应包（如 onnxruntime）。
+  //   排在 torch 步之后：这些包是 CPU 轮子，与 torch 后端无关。
+  if (Array.isArray(autoExtras) && autoExtras.length) {
+    steps.push({
+      kind: 'env',
+      argv: withTargetPython(['uv', 'pip', 'install', ...autoExtras], altPython || targetPython),
+      cwd: cwdRel,
+      needs_network: true,
+      env: sync || undefined,
+      why: 'Install the CPU counterparts for GPU-only packages skipped on the CPU backend: '
+        + autoExtras.join(' ') + '.',
+      whyZh: 'CPU 后端跳过了 GPU 专属包，改装它们的 CPU 版本：' + autoExtras.join(' ') + '。',
     })
   }
   // 额外安装的包：排在最后，上游清单与 Torch 先装好；写错的包名由 uv 报错，原样带回。
@@ -465,6 +479,8 @@ function buildEnvPlan (input = {}) {
   // 改写之后每个包的最终 spec：界面照这份显示。
   //   界面自己拼会与真正写进清单副本的那份分叉（约束形式可能不同）。
   let specs = null
+  // CPU 后端改装 GPU 专属包后要补装的 CPU 对应包（如 onnxruntime）。
+  let autoExtras = null
   // conda 路线（上游给的是 environment.yml，或 manifest 指定 conda 命令）
   //   没有 Python 解释器这一步。
   const cmdIsConda = cmd.ok && Array.isArray(cmd.argv) && cmd.argv[0] === 'conda'
@@ -488,6 +504,9 @@ function buildEnvPlan (input = {}) {
     guess = picked.guess
     choices = picked.choices
     if (picked.specs) specs = picked.specs
+    if (Array.isArray(picked.autoExtras) && picked.autoExtras.length) {
+      autoExtras = picked.autoExtras
+    }
   }
   const effArgv = cmd.ok ? cmd.argv : guess.argv
   const condaRoute = Array.isArray(effArgv) && effArgv[0] === 'conda'
@@ -530,6 +549,7 @@ function buildEnvPlan (input = {}) {
       // 完成判定用的干净包名列表（取包名、不比版本；锁文件路线读同目录 pyproject）。
       //   与 specs 分开：specs 可能带版本串且界面在用，这份只供判据，不进界面。
       specNames: declaredDeps(dir, guess),
+      autoExtras,
       extras,
     })
     // torchcodec 补装步排在最后：主清单与 torch 都装完再补。

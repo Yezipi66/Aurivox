@@ -254,3 +254,57 @@ test('pyproject 路线选依赖版本 ⇒ specs 是解析出的依赖项，不�
   assert.ok(!p.specs.some((s) => /\[project\]|^name\s*=/.test(s)),
     'specs 不许混入 pyproject 的其它行：' + JSON.stringify(p.specs))
 })
+
+const REQ_GPU_ONLY = [
+  'numpy==1.26.4',
+  'deepspeed==0.15.1; sys_platform == \'linux\'',
+  'onnxruntime-gpu==1.18.0; sys_platform == \'linux\'',
+  'onnxruntime==1.18.0; sys_platform == \'darwin\' or sys_platform == \'win32\'',
+  'tensorrt-cu12==10.13.3.9; sys_platform == \'linux\'',
+  'tensorrt-cu12-libs==10.13.3.9; sys_platform == \'linux\'',
+  'torch==2.3.1',
+  'torchaudio==2.3.1',
+].join('\n')
+
+test('Linux 选 CPU ⇒ 跳过 GPU 专属包（deepspeed/onnxruntime-gpu/tensorrt），改装 CPU 版 onnxruntime', () => {
+  const { root, dir } = mkdtempEngine({ 'requirements.txt': REQ_GPU_ONLY })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'cpu',
+    recommendedBackend: 'cpu', platform: 'linux', pythonVersion: '3.11', execute: true })
+  assert.strictEqual(p.ok, true)
+  assert.strictEqual(p.choices.applied, true)
+  for (const n of ['deepspeed', 'onnxruntime-gpu', 'tensorrt-cu12', 'tensorrt-cu12-libs']) {
+    assert.ok(p.choices.excluded.includes(n), `应跳过 ${n}：${p.choices.excluded.join(', ')}`)
+  }
+  assert.ok(!p.choices.excluded.includes('onnxruntime'), 'CPU 版 onnxruntime 不是被跳过的那一侧')
+  const excludes = fs.readFileSync(path.join(dir, EXCLUDES_FILE), 'utf8')
+  assert.match(excludes, /^deepspeed$/m)
+  assert.match(excludes, /^onnxruntime-gpu$/m)
+  assert.match(excludes, /^tensorrt-cu12$/m)
+  const argv = envArgv(p)
+  assert.match(argv[0], /--excludes \.wizard-excludes\.txt$/)
+  assert.ok(argv.some((a) => /install -p .+ onnxruntime==1\.18\.0$/.test(a)),
+    `应补装 CPU 版 onnxruntime：${argv.join(' | ')}`)
+  assert.ok(!argv.some((a) => /onnxruntime-gpu/.test(a) && /install/.test(a)),
+    '不能去装 onnxruntime-gpu')
+})
+
+test('Linux 选 CUDA ⇒ 保持上游清单原样，不跳过 GPU 包', () => {
+  const { root } = mkdtempEngine({ 'requirements.txt': REQ_GPU_ONLY })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'cuda',
+    recommendedBackend: 'cuda', platform: 'linux', pythonVersion: '3.11' })
+  assert.strictEqual(p.choices.applied, false)
+  assert.deepStrictEqual(p.choices.excluded, [])
+  const argv = envArgv(p)
+  assert.ok(!argv.some((a) => a.includes('--excludes')), argv.join(' | '))
+  assert.ok(!argv.some((a) => / onnxruntime==/.test(a)), argv.join(' | '))
+})
+
+test('Windows 选 CPU ⇒ linux 专属的 GPU 包按平台标记本就不装，不误报跳过也不改装 onnxruntime', () => {
+  const { root } = mkdtempEngine({ 'requirements.txt': REQ_GPU_ONLY })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'cpu',
+    recommendedBackend: 'cpu', platform: 'win32', pythonVersion: '3.11' })
+  assert.strictEqual(p.ok, true)
+  assert.deepStrictEqual(p.choices.excluded, [])
+  const argv = envArgv(p)
+  assert.ok(!argv.some((a) => / onnxruntime==/.test(a)), argv.join(' | '))
+})
