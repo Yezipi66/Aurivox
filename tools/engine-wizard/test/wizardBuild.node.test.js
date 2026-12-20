@@ -23,16 +23,14 @@ const EDITOR = path.join(ROOT, 'tools', 'engine-wizard', 'editor')
 const WEB = path.join(ROOT, 'web')
 
 /**
- * 拿到 Vite 的 build API。
- *
- * require.resolve('vite') 在 web/ 里解析到 index.cjs（Vite 的 CJS 入口），
- * 它带 deprecation 警告；而 ESM 入口是 dist/node/index.js。
- * 两条路都试：ESM 的命名空间里 build 可能挂在 default 上（转译的 CJS 就是这样），
- * 所以两处都要看。
+ * 从 Vite 包的 exports 找到 ESM 入口并取 build API。
+ * 导出字段可能是字符串或带条件的对象；build 可能挂在命名空间或 default 上。
  */
 async function loadVite () {
   const pkg = require(path.join(WEB, 'node_modules', 'vite', 'package.json'))
-  const esm = path.join(WEB, 'node_modules', 'vite', pkg.exports['.'].import.default)
+  const entry = pkg.exports['.']
+  const spec = typeof entry === 'string' ? entry : entry.import.default
+  const esm = path.join(WEB, 'node_modules', 'vite', spec)
   const mod = await import(pathToFileURL(esm).href)
   if (typeof mod.build === 'function') return mod
   if (mod.default && typeof mod.default.build === 'function') return mod.default
