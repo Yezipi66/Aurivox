@@ -54,7 +54,7 @@
 # ============================================================================
 
 # uv —— 并行安装器，bootstrap 步骤 3 用它（比 pip 快很多）
-uv==0.12.1
+uv==0.13.4
 
 # packaging —— 版本解析与元数据工具，uv/pip/wheel 工具链共用的底座
 packaging==26.2
@@ -68,4 +68,4 @@ hf_transfer==0.1.9
 huggingface_hub==0.36.2
 
 # modelscope —— 同上；魔搭仓库的下载库
-modelscope==1.20.0
+modelscope==1.27.0

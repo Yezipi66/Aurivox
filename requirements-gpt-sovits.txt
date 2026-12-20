@@ -215,7 +215,7 @@ typing_extensions==4.15.0
 tzdata==2026.2
 umap-learn==0.5.12
 urllib3==2.7.0
-uv==0.12.1
+uv==0.13.4
 uvicorn==0.49.0
 vocos==0.1.0
 wandb==0.27.2
