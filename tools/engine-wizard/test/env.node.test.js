@@ -305,16 +305,20 @@ test('清单在子目录里也要找得到（如 infer/requirements.txt）', () 
   const p = buildEnvPlan({ id: 'demo', manifest: {}, root, recommendedBackend: 'cuda' })
   assert.strictEqual(p.ok, true, `子目录有清单却判定「没有」：${p.error}`)
   assert.deepStrictEqual(p.env_command,
-    ['uv', 'pip', 'install', '-p', p.env_command[4], '-r', 'infer/requirements.txt'])
+    ['uv', 'pip', 'install', '-p', p.env_command[4], '-r', 'requirements.txt'],
+    '-r 必须相对清单所在目录：写成 infer/requirements.txt 会在 cwd=infer 下再拼一层')
   // 平台会钉上目标解释器（-p），且目标是该引擎的 .venv
   const venvPy = p.env_command[4]
   assert.ok(path.isAbsolute(venvPy) && /engines[\\/]demo[\\/]\.venv/.test(venvPy),
     `-p 必须指向该引擎的 .venv：${venvPy}`)
-  // cwd 必须是清单所在的那个目录，不是引擎根。装依赖那步按内容找，不钉下标。
+  // cwd 必须是清单所在的那个目录，不是引擎根；-r 的文件名要能在该目录下找到。
   const install = p.steps.filter((s) => s.kind === 'env')
     .find((s) => /pip/.test(s.argv.join(' ')))
   assert.ok(install.cwd.endsWith('demo' + path.sep + 'infer'),
     `cwd 要指向清单所在目录：${install.cwd}`)
+  const rAt = install.argv.indexOf('-r')
+  assert.ok(rAt >= 0 && fs.existsSync(path.resolve(root, install.cwd, install.argv[rAt + 1])),
+    `-r 的文件在 cwd 下找不到：${install.argv.join(' ')}`)
 })
 
 test('.venv / site-packages 里的清单不算这台引擎的', () => {

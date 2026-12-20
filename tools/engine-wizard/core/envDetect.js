@@ -290,8 +290,12 @@ function suggestEnvCommand (dir) {
       whyZh: `上游只有 ${pyproj} ⇒ 用 uv pip install -e . 在 ${cwd} 装它声明的依赖。\n`
         + '上游未提供锁文件，安装版本由上游决定，无法复现。' }
   }
-  return { argv: ['uv', 'pip', 'install', '-r', req, ...localWheelsFindLinks(dir)], from: req,
-    cwd: req.includes('/') ? req.slice(0, req.indexOf('/')) : '.',
+  // cwd 切到清单所在子目录时，-r 只写文件名：写 `infer/requirements.txt` 会在
+  //   cwd=engines/<id>/infer 下再拼一层 infer/，uv 直接报 File not found。
+  const reqCwd = req.includes('/') ? req.slice(0, req.indexOf('/')) : '.'
+  const reqArg = reqCwd === '.' ? req : path.posix.basename(req)
+  return { argv: ['uv', 'pip', 'install', '-r', reqArg, ...localWheelsFindLinks(dir)], from: req,
+    cwd: reqCwd,
     why: `The upstream uses ${req}${toolOnly.length > 0
       ? ` (its ${toolOnly.join(', ')} declares no project, so it is not an install target)`
       : ' (legacy)'} — uv pip install -r ${req}.`,
