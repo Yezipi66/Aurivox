@@ -113,8 +113,8 @@ const { UV_CACHE_DIR } = require(path.join(ROOT, 'lib', 'paths', 'cache.js'))
 // deploy.bat 可能用 `-File x.ps1 --platform-only` 的形式调过来，参数里会带那个 `-File`。
 // 只认认识的开关，其余忽略：不认识的参数就报错是给 CLI 用的，不是给内部调用的。
 const argv = process.argv.slice(2)
-// --platform-only：只装平台自己的工具链包，不装 torch。默认保持原样（false）。
-const PLATFORM_ONLY = argv.includes('--platform-only') || argv.includes('-PlatformOnly')
+// --platform-only 已退役：根 venv 永远只装平台工具链，torch 由各引擎自己的环境安装。
+// 旧脚本仍可能带着这个开关调用，这里不再解析它，行为与默认一致。
 
 // --dry-run：只走「找解释器 / 认 venv / 算清楚要装什么」这些只读的部分，然后把计划打出来就停。
 // 它停在 venv 健康检查之前：健康检查发现 venv 坏了会真的重建，所以 dry-run 不承诺「什么都没改」。
@@ -124,8 +124,8 @@ const DRY = argv.includes('--dry-run')
 //   然后就停。不装 torch、不下 ffmpeg、不恢复 node 依赖、不问模型。
 //   为什么单独一个入口：根 venv 的 base 会被外部工具换掉（见 docs/ONBOARDING_PLAN.md A22），
 //   「重建根 venv」这件事本身要能独立、无人值守地重复做。
-//   它固定走平台瘦版那份 requirements（--platform-only 的语义）：
-//   根 venv 是平台的环境，引擎依赖归各引擎自己的 .venv（见台账 A16 / A17）。
+//   它走的就是平台 requirements：根 venv 是平台的环境，
+//   引擎依赖归各引擎自己的 .venv（见台账 A16 / A17）。
 const VENV_ONLY = argv.includes('--venv-only') || argv.includes('-VenvOnly')
 
 // 每条 [deploy] 消息都追加进日志文件。事后排查依赖这份日志。
@@ -223,9 +223,8 @@ async function main () {
     // 报告与执行不会不一致。
     const VENV = path.join(ROOT, 'venv')
     const WHEELS = path.join(ROOT, 'tools', 'wheels')
-    // --venv-only 固定走瘦版：根 venv 是平台的环境，引擎依赖归各引擎自己的 .venv。
-    const REQ = path.join(ROOT,
-      (PLATFORM_ONLY || VENV_ONLY) ? 'requirements-platform.txt' : 'requirements-gpt-sovits.txt')
+    // 根 venv 只装平台工具链：引擎依赖、torch 都归各引擎自己的 .venv。
+    const REQ = path.join(ROOT, 'requirements-platform.txt')
     const NODE_DIR = path.join(ROOT, 'tools', 'runtime', 'node')
     const NODE_EXE = path.join(NODE_DIR, IS_WIN ? 'node.exe' : 'node')
     const NPM_CLI = path.join(NODE_DIR, 'node_modules', 'npm', 'bin', 'npm-cli.js')
@@ -292,7 +291,7 @@ async function main () {
     raw('  npm         跳过（--venv-only）')
     raw('  模型        跳过（--venv-only）')
   } else {
-    raw('  torch       ' + (PLATFORM_ONLY ? '跳过（--platform-only）' : '委托 tools/cli/install-torch.js'))
+    raw('  torch       跳过（由各引擎自己的环境安装）')
     raw('  ffmpeg      ' + (SEL_FFMPEG === '0' ? '跳过（向导没选）' : fs.existsSync(path.join(SCRIPT_DIR, 'download_ffmpeg.py')) ? '下载到项目内 vendor/ffmpeg/（按平台）' : '缺失：download_ffmpeg.py 不存在'))
     raw('  npm         ' + (npmCliOk ? 'node + npm-cli.js（不走 npm.cmd）'
       : fs.existsSync(path.join(ROOT, 'package.json')) ? '⚠️ 自带 npm 不在 → 退回 PATH 上的 npm' : '缺失：package.json 不存在'))
@@ -370,17 +369,13 @@ async function main () {
     if (!UV_OK) Warn('uv unavailable — falling back to pip (slower).')
   }
 
-  // 3. 装项目依赖（不含 torch）。两份 requirements 的分工：requirements-gpt-sovits.txt 是推理栈的依赖
-  // （含 torch，体积很大），requirements-platform.txt 是平台自己要的几个工具链包（很小）。
-  // 默认装含 torch 的那份：训练线要 torch，切默认会让训练立刻不可用。
-  // REQ 已在上面按开关选好了（--venv-only 固定走瘦版）。
-  if (PLATFORM_ONLY || VENV_ONLY) {
-    Info('using the platform-only requirements (no torch / no CUDA).')
-    Info('the training line needs torch and will NOT work under this flag.')
-  }
+  // 3. 装项目依赖（不含 torch）。根 venv 只装平台自己要的几个工具链包；
+  // 引擎与训练线的依赖（含 torch）住在各自的 .venv，由接入向导第 2 步准备。
+  Info('using the platform requirements (no torch / no CUDA).')
+  Info('engines install their own dependencies; the training line uses the GSV engine environment.')
   if (!fs.existsSync(REQ)) Die(`requirements file not found: ${REQ}`)
 
-  // tools\wheels：预编译 wheel（jieba_fast / pyopenjtalk 需要 C/C++ 编译器）
+  // tools\wheels：平台工具链偶尔需要本地 wheel，优先于包索引
   const findLinks = []
   if (fs.existsSync(WHEELS)) {
     const whl = fs.readdirSync(WHEELS).filter(f => f.endsWith('.whl'))
@@ -388,16 +383,14 @@ async function main () {
       Info(`found ${whl.length} local wheel(s) in tools\\wheels — will prefer them.`)
       findLinks.push('--find-links', WHEELS)
     } else {
-      Warn('tools\\wheels is empty — jieba_fast / pyopenjtalk will be built from source (needs a C/C++ compiler).')
+      Warn('tools\\wheels is empty — platform dependencies will be fetched from the index.')
     }
   } else {
     Warn('tools\\wheels missing — compile-needing packages may fail without a compiler.')
   }
 
   Info('installing project dependencies (this may take a while) ...')
-  // requirements 是完整的 pip freeze 快照（每个传递依赖都被钉住）。用 --no-deps 装，让 pip 逐个按 pin 装，
-  // 不跑依赖解析器。这是复现冻结环境的正确方式，也避开「纸面冲突」（比如新版 fsspec vs 旧 datasets 上界）：
-  // 那些冲突在冻结它的环境里并不存在。
+  // 平台锁把每个包钉死，用 --no-deps 装可避免解析器改动工具链版本。
   if (UV_OK) {
     Info('installing with uv (parallel) ...')
     const rc = runNative(VENV_PY, ['-m', 'uv', 'pip', 'install', '--python', VENV_PY, '--no-deps',
@@ -411,17 +404,11 @@ async function main () {
     Info('installing with pip --no-deps ...')
     const rc = runNative(VENV_PY, ['-m', 'pip', 'install', '--no-deps', ...findLinks, '-r', REQ]).rc
     if (rc !== 0) {
-      // 刻意不退回带解析器重试。requirements 是给 --no-deps 用的冻结快照；带解析器重跑只会翻出那些纸面冲突
-      // （accelerate 要 torch>2.2 vs 钉死的 torch==2.2.0+cu121），而它们在冻结环境里毫无影响。
+      // 刻意不退回带解析器重试：平台锁已经钉死每个包，带解析器重跑只会悄悄改版本。
       // --no-deps 失败意味着有一个包取不到或建不起来：看上面最后一条错误。
       Warn('pip --no-deps install FAILED.')
-      Warn('This is a frozen lock installed with --no-deps; we do NOT fall back to the')
-      Warn('resolver on purpose (it would report fake accelerate/torch conflicts).')
+      Warn('Platform requirements are pinned; we do NOT fall back to the resolver.')
       Warn('One package could not be fetched or built — look at the LAST error above.')
-      Warn('Most common cause: a compile-needing wheel (jieba_fast / pyopenjtalk, etc.)')
-      Warn('with no prebuilt .whl on a machine that lacks a C/C++ toolchain. Fix by')
-      Warn('dropping a prebuilt .whl into tools\\wheels, OR installing a compiler,')
-      Warn('then re-run deploy.')
       Die('dependency install failed (see the specific package error above).')
     }
   }
@@ -453,41 +440,9 @@ async function main () {
     process.exit(0)
   }
 
-  // 4. torch + onnxruntime：委托给跨平台主体。两者都不在 requirements 里（体积大、构建目标相关、
-  // 独立 index、按设备条件），由它们自己那个可重跑的安装器处理，它用一次设备探测为两者选 CUDA / XPU / ROCm / CPU。
-  // 脚本缺失时直接报错，不留 inline 回退：第二份安装逻辑迟早与主体漂开。
-  const TORCH_BODY = path.join(ROOT, 'tools', 'cli', 'install-torch.js')
-  let TORCH_OK = false
-  if (PLATFORM_ONLY) {
-    // torch 体积很大，而平台（Node 进程）一个字节都用不到它：fastapi/uvicorn 只被推理侧的
-    // infer_server.py 用，routes/ 零重依赖。
-    Info('skipping PyTorch (--platform-only). Engines install their own.')
-    Info('training is NOT available under this flag.')
-  } else if (fs.existsSync(TORCH_BODY)) {
-    Info('installing PyTorch via tools\\cli\\install-torch.js ...')
-    const r = runNative(process.execPath, [TORCH_BODY])
-    if (r.rc !== 0) Warn('torch install reported a non-zero exit — will verify by import below.')
-  } else {
-    Die(`install-torch body not found: ${TORCH_BODY}`)
-    Die('The install package is incomplete. There is deliberately NO inline fallback:')
-    Die('a second copy of the torch/onnxruntime install logic would drift from the body.')
-  }
-
-  // 通过真的 import 来验证 torch，那是唯一可信的信号。被杀软杀掉的 uv/pip（或一次网络错误）会留下
-  // 「步骤完成了但 torch 根本没装」的状态。我们把它放进最后的小结里，让 torch 缺失无法被忽略。
-  // --platform-only 时不跑这段：跳过安装之后若照旧跑 import torch，它必然失败，报出来的是「PyTorch 未装好」
-  // 而真实原因是「按开关跳过了」。那个症状极具欺骗性：它把「按开关跳过」说成「装失败了」，
-  // 而使用者看到之后会去重跑 install-torch，正好装上那几 GB。
-  if (PLATFORM_ONLY) {
-    Info('skipping the PyTorch import check (--platform-only: nothing to verify).')
-  } else {
-    const p = runPyProbe(VENV_PY, `
-  import torch
-  print("  torch", torch.__version__, "cuda_available =", torch.cuda.is_available())
-  `)
-    if (p.rc === 0) { TORCH_OK = true; Ok('PyTorch verified (import OK).') }
-    else Warn('PyTorch is NOT importable — it did not install correctly.')
-  }
+  // 4. torch + onnxruntime 不进根 venv：平台是 Node 进程，一个字节都用不到它们。
+  // 引擎与训练线的环境由接入向导第 2 步准备，torch 安装器可用 --python 指向那个环境。
+  Info('skipping PyTorch in the root venv (engines install their own).')
 
   // 4b. ffmpeg + ffprobe（项目内，不动全局）。UVR5 人声分离（pipeline/uvr5/webui.py）与后端的音频转码
   // 都要 ffmpeg/ffprobe。download_ffmpeg.py 把静态构建取进 vendor/ffmpeg/<platform>/（幂等：已能跑就跳过）。
@@ -677,19 +632,8 @@ async function main () {
   raw('  部署结果小结 / Deployment summary')
   raw('------------------------------------------------------------')
   Ok('  依赖 (dependencies) : installed')
-  if (PLATFORM_ONLY) {
-    // 不是「缺失」，是按要求没装。不许报成 MISSING/FAILED，那会让使用者去补装那几 GB，
-    // 正好把「平台瘦下来」这件事抵消掉。
-    Info('  PyTorch             : 未安装（--platform-only；各引擎自带自己的环境）')
-    Info('                        训练线不可用；每台引擎要装它自己那份 torch。')
-  } else if (TORCH_OK) {
-    Ok('  PyTorch             : OK (import verified)')
-  } else {
-    raw('  PyTorch             : MISSING / FAILED  <== 需要手动补装!')
-    raw('     修复: 运行 tools\\deploy\\install-torch.bat  (macOS/Linux 用 .sh)')
-    raw('           若被杀毒(如迈克菲)拦截, 先把本目录加入杀软白名单,')
-    raw('           或先设置 TTS_NO_UV=1 再重试。')
-  }
+  Info('  PyTorch             : 由各引擎自己的环境提供，不在根 venv')
+  Info('                        训练线使用 GSV 引擎自己的环境。')
   if (FFMPEG_OK) {
     Ok('  ffmpeg/ffprobe      : OK (project-local)')
   } else {
@@ -708,20 +652,9 @@ async function main () {
   }
   raw('============================================================')
   raw('')
-  // 后端同时需要 torch（推理）与 node 依赖（broker 进程本身）。--platform-only：平台本身是 Node 进程，
-  // 一个字节都不用 torch，这一格不适用。
-  if (PLATFORM_ONLY) {
-    if (NODE_OK) Ok('Bootstrap finished (platform only). Run start.bat; install engines separately.')
-    else Warn('Bootstrap finished, but backend node deps are missing — restore them before start.bat.')
-  } else if (TORCH_OK && NODE_OK) {
-    Ok('Bootstrap finished. You can now run start.bat')
-  } else if (!TORCH_OK && !NODE_OK) {
-    Warn('Bootstrap finished, but PyTorch AND backend node deps are missing — fix both before start.bat.')
-  } else if (!TORCH_OK) {
-    Warn('Bootstrap finished, but PyTorch is missing — install it before running start.bat.')
-  } else {
-    Warn('Bootstrap finished, but backend node deps are missing — restore them before running start.bat.')
-  }
+  // 后端是 Node 进程，不依赖根 venv 里的 torch；引擎各自的环境由接入向导准备。
+  if (NODE_OK) Ok('Bootstrap finished. Run start.bat; install engines separately.')
+  else Warn('Bootstrap finished, but backend node deps are missing — restore them before running start.bat.')
   say('DarkCyan', `full log: ${LOG_FILE}`)
   process.exit(0)
 }

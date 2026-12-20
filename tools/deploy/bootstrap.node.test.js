@@ -5,7 +5,7 @@
 //  2. 依赖安装失败时不退回带解析器重试。那份 requirements 是给 --no-deps 用的冻结快照，
 //     带解析器重跑只会翻出纸面冲突，在冻结环境里毫无影响。
 // 另两条：venv 不可搬运，所以要健康检查后重建；平台根 venv 与引擎 venv 分工
-// （requirements-gpt-sovits.txt 是引擎那一侧的依赖）。
+// （根 venv 只装平台工具链，引擎依赖归各引擎自己的 .venv）。
 
 'use strict'
 
@@ -84,36 +84,27 @@ test('⭐ venv 要健康检查，坏了才重建（venv 不可搬运）', () => 
   assert.match(code, /venvPython\(/, '没有走 platformPaths.venvPython 推导 venv 解释器')
 })
 
-// 4. 两份 requirements 的分工
-test('⭐ --platform-only 切的是 requirements，而默认不切', () => {
+// 4. 根 venv 只装平台锁
+test('⭐ 根 venv 只装平台锁，退役的冻结锁不再出现', () => {
   const code = liveCode(BODY_REL)
-  assert.match(code, /requirements-platform\.txt/, '--platform-only 没有切到平台那份')
-  assert.match(code, /requirements-gpt-sovits\.txt/,
-    '默认那份不在 —— 它现在是**引擎**的依赖（A16 更名）')
-  //  默认必须装引擎那份（保持原样），只有开关才切。
-  //  判据看「哪个条件为真时选瘦版」：开关列在左边、引擎那份在 else 分支。
-  //  别把它改回「默认切瘦版」，那会让老用户的行为突变。
-  const m = code.match(/\(?\s*([A-Z_]+\s*(?:\|\|\s*[A-Z_]+\s*)*)\)?\s*\?\s*'requirements-platform\.txt'\s*:\s*'requirements-gpt-sovits\.txt'/)
-  assert.ok(m, '选 requirements 的那个条件表达式变了 —— 默认必须是「不切」，否则老用户行为突变')
-  assert.match(m[1], /PLATFORM_ONLY/, '瘦版必须由开关触发，不能无条件选')
-  assert.ok(!/^\s*true/.test(m[1]), '条件不能恒真')
+  assert.match(code, /const REQ = path\.join\(ROOT, 'requirements-platform\.txt'\)/,
+    '根 venv 的 requirements 不是平台锁')
+  assert.ok(!code.includes('requirements-gpt-sovits.txt'),
+    '退役的冻结锁又回到了活代码里 —— 根 venv 会重新背上引擎依赖')
+  assert.ok(!code.includes('PLATFORM_ONLY'),
+    '已退役的 --platform-only 开关又回到了活代码里')
 })
 
-// 5. torch 不可用必须明写，且不误报成「装失败」
-test('⭐ --platform-only 跳过 torch 时不许报成「装失败」', () => {
-  const src = read(BODY_REL)
-  // 跳过时要说清是「按要求没装」
-  assert.match(src, /未安装（--platform-only/,
-    '跳过 torch 时没有明写「按要求没装」')
-  // 而不是 MISSING / FAILED。必须剥掉注释再查：主体里「按要求跳过」那一支上方的注释
-  // 写着「不许报成 MISSING/FAILED」，而那句注释正好在 slice 范围内，守卫会读到自己的
-  // 说明书然后判自己不合格。
-  const summary = liveCode(BODY_REL).slice(
-    liveCode(BODY_REL).indexOf('部署结果小结'))
-  const skipBlock = summary.slice(0, summary.indexOf('else if (TORCH_OK)'))
-  assert.ok(!/MISSING|FAILED/.test(skipBlock),
-    '「按要求跳过」那一支的**活代码**里出现了 MISSING/FAILED —— 用户会以为装失败，'
-    + '然后去补装那 5-6GB，正好把「平台瘦下来」这件事抵消掉')
+// 5. 根 venv 不装 torch，也不误报成「装失败」
+test('⭐ 根 venv 不装 torch，也不报成「装失败」', () => {
+  const code = liveCode(BODY_REL)
+  assert.ok(!code.includes('install-torch.js'),
+    'bootstrap 又在根 venv 里装 torch —— 那是引擎环境的事')
+  const summary = code.slice(code.indexOf('部署结果小结'))
+  assert.match(summary, /由各引擎自己的环境提供，不在根 venv/,
+    '小结没有讲清 torch 由谁提供')
+  assert.ok(!/PyTorch.*MISSING|FAILED.*PyTorch/.test(summary),
+    '根 venv 没装 torch 被报成装失败 —— 使用者会去补装那几 GB')
 })
 
 // 6. 无终端时绝不读 stdin
@@ -169,9 +160,9 @@ test('⭐ --dry-run 报告了要动的东西，且没开始安装', () => {
   }
 })
 
-test('⭐ --dry-run --platform-only 切到平台那份且跳过 torch', () => {
+test('⭐ --dry-run 带上旧开关时行为与默认一致', () => {
   const { rc, out } = runDryRun(['--platform-only'])
   assert.equal(rc, 0, out)
   assert.match(out, /requirements-platform\.txt/)
-  assert.match(out, /torch\s+跳过（--platform-only）/)
+  assert.match(out, /torch\s+跳过（由各引擎自己的环境安装）/)
 })

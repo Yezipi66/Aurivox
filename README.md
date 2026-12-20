@@ -57,7 +57,7 @@ Aurivox 是由引擎名片驱动的 TTS 基础平台：把多台本地或远程 
 - **全平台架构**：启动、路径推导与部署脚本覆盖 Windows / Linux / macOS。`lib/engines/platformPaths.js` 按 `process.platform` 将虚拟环境目录推导为 `Scripts/python.exe`（Windows）或 `bin/python`（Linux / macOS）；对应提供 `tools/scripts/start.sh` / `stop.sh` 与 `tools/deploy/bootstrap.sh`。`tools/cli/install-torch.js` 默认探测本机设备并自动选择 PyTorch / onnxruntime 构建：NVIDIA → CUDA、Intel → XPU、AMD → ROCm（官方 wheel 仅 Linux，Windows 回退 CPU）、其余 → CPU（macOS 使用 CPU 构建并走 MPS）。
 - **设备无关的运行前提**：平台不把 Windows 或 NVIDIA CUDA 作为运行前提；当前开发与校验环境为 Windows + Intel XPU / CPU（无 NVIDIA GPU）。macOS 与 Linux 目前尚未完成实际运行测试：现有 CI 自动化测试与部署脚本冒烟不等同于真机运行及引擎合成验证。各引擎能否利用某后端取决于其 PyTorch / onnxruntime 实现。
 - **训练线边界**：训练线（`lib/training/`，含 UVR5、S1、S2 等）当前只支持 GPT-SoVITS 引擎，使用该引擎的独立环境与权重；其他引擎的训练/微调功能尚未实现。其上游训练脚本主要按 NVIDIA CUDA 验证，XPU / ROCm / CPU 路径尚未完整验证。
-- **引擎交付边界**：引擎源码、运行环境与模型权重多为本机安装数据，不进入版本库。平台运行期只做校验与调度，不承诺任意上游引擎免配置即插即用；接入者需按名片准备环境、权重与必要适配，并完成接入向导第 5 步验证。`requirements-platform.txt` 与 `--platform-only` 仅安装平台工具链包，不提供引擎运行环境与权重。
+- **引擎交付边界**：引擎源码、运行环境与模型权重多为本机安装数据，不进入版本库。平台运行期只做校验与调度，不承诺任意上游引擎免配置即插即用；接入者需按名片准备环境、权重与必要适配，并完成接入向导第 5 步验证。`requirements-platform.txt` 仅安装平台根环境工具链包，不提供引擎运行环境与权重。
 
 ## 快速开始
 
@@ -84,14 +84,13 @@ bash tools/deploy/bootstrap.sh
 
 该脚本只做薄外壳，同样调用 `tools/deploy/bootstrap.js`。
 
-部署主体负责：定位 Python 3.11 并创建/重建根 `venv`；安装 Python 依赖；按设备安装 PyTorch 与 onnxruntime；准备 ffmpeg；通过 `npm ci` 恢复后端 Node 依赖；按选择下载模型；执行导入自检。常用开关：`--dry-run` 只读预览、`--platform-only` 只装平台工具链包且跳过 PyTorch、`--venv-only` 只重建平台根 `venv`。
+部署主体负责：定位 Python 3.11 并创建/重建根 `venv`；安装平台工具链依赖；准备 ffmpeg；通过 `npm ci` 恢复后端 Node 依赖；按选择下载模型。PyTorch 与 onnxruntime 由各引擎自己的环境安装，不进根 `venv`。常用开关：`--dry-run` 只读预览、`--venv-only` 只重建平台根 `venv`；旧的 `--platform-only` 保留兼容，行为与默认一致。
 
-两份 Python 依赖锁与 torch 安装器的分工：
+Python 依赖的分工：
 
-- `requirements-gpt-sovits.txt`：根 `venv` 的完整冻结快照（训练与 GPT-SoVITS 推理栈），默认部署以 `--no-deps` 安装；其中不包含 PyTorch 三件套与 onnxruntime-gpu。
-- `requirements-platform.txt`：平台工具链瘦锁（uv、packaging、hf_transfer、huggingface_hub、modelscope），供 `--platform-only` 或 `--venv-only` 安装。
-- `tools/cli/install-torch.js`：独立安装 PyTorch 与 onnxruntime；默认探测本机设备并在 CUDA / XPU / ROCm / CPU 之间选择，也可用 `--backend` 或环境变量显式指定。`bootstrap.js` 默认委托它安装，`--platform-only` 时跳过。
-- 各引擎自身的运行依赖安装在其独立环境（如 `engines/<id>/.venv`），由引擎接入向导第 2 步或用户按名片自行准备。
+- `requirements-platform.txt`：平台根 `venv` 的工具链锁（uv、packaging、hf_transfer、huggingface_hub、modelscope），部署时以 `--no-deps` 安装。
+- `tools/cli/install-torch.js`：独立安装 PyTorch 与 onnxruntime；默认探测本机设备并在 CUDA / XPU / ROCm / CPU 之间选择，也可用 `--backend` 或环境变量显式指定。安装目标用 `--python` 指向引擎自己的解释器。
+- 各引擎自身的运行依赖与训练线依赖安装在其独立环境（如 `engines/<id>/.venv`），由引擎接入向导第 2 步或用户按名片自行准备。
 
 ### 启动与停止
 
@@ -222,7 +221,7 @@ node tools/verify-engine.cjs --engine <id> --level A --request req.json
 | `vendor/` | 第三方本地二进制（如 `vendor/ffmpeg/<platform>/` 下的 ffmpeg / ffprobe） |
 | `cache/`、`logs/` | 本机缓存与运行日志，由部署、启动与后端按需创建 |
 | `test/` | 跨模块验收测试；与各目录下 `*.node.test.js` 一起由 `tools/run_tests.cjs` 收集执行 |
-| `requirements-*.txt` | 平台工具链锁 `requirements-platform.txt` 与根环境完整冻结锁 `requirements-gpt-sovits.txt` |
+| `requirements-platform.txt` | 平台根 `venv` 的工具链锁；引擎依赖在各自目录的依赖清单中声明 |
 
 ## 文档索引
 

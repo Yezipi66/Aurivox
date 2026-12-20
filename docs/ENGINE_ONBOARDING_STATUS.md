@@ -15,6 +15,7 @@
 
 2. **源码 / 环境 / 权重分离**
    - 现状：一台引擎一个 `engines/<id>/` 目录；运行环境按名片约定落在引擎目录的 `.venv`（`registration.environment.python` 可声明，解释器由平台按当前操作系统推导）；权重落点由 `lib/engines/checkpoints.js` 的 `resolveWeightsLocation` 统一解析：下载记录（`engines/<id>/wizard.json`）> 名片遗留声明（`runtime.checkpoints`）> 约定兜底 `engines/<id>/checkpoints`，名片声明的 `models.checkpoints_env` 对应环境变量可优先覆盖。`[读码]`
+   - 现状：平台根 `venv` 只按 `requirements-platform.txt` 安装工具链；原先的根环境完整冻结锁 `requirements-gpt-sovits.txt` 已退役，引擎与训练线依赖由接入向导第 2 步安装到各自 `.venv`。`[读码]`
    - 边界：引擎环境与权重多为本机安装数据，通常不进版本库；平台只验不建，缺权重时报告缺失并给出名片声明的取回命令；训练线 GPT-SoVITS 的权重不迁。
 
 3. **配置草稿与校验**

@@ -1,5 +1,5 @@
 // 把 PyTorch 与 onnxruntime 装进一个 venv（跨平台主体）。
-// torch 与 onnxruntime 都不在 requirements-gpt-sovits.txt 里：wheel 巨大、构建目标跟本机的
+// torch 与 onnxruntime 都不进平台工具链锁：wheel 巨大、构建目标跟本机的
 // 计算设备绑定、且走独立 index。写进那份锁，就等于把「本机有什么」变成「所有机器有什么」。
 // torch 属于引擎层不属于平台层，但本脚本的默认目标仍是平台根 venv；
 // 要装到引擎的 venv，用 --python 显式指定解释器。
@@ -184,12 +184,12 @@ if (DRY) {
   process.exit(0)
 }
 
-// torch 默认 --no-deps：它声明的依赖（fsspec / sympy / networkx 等）都已被
-// requirements-gpt-sovits.txt 锁定并装好。让 pip 或 uv 去解析 torch 的依赖，
-// 它会按 torch 的版本区间把锁定的版本升掉或降掉，静悄悄破坏冻结环境。
+// torch 默认 --no-deps：它声明的依赖（fsspec / sympy / networkx 等）由引擎环境
+// 在向导第 2 步按依赖清单装好。让 pip 或 uv 去解析 torch 的依赖，
+// 它会按 torch 的版本区间把已装版本升掉或降掉，破坏那份环境。
 // 逃生口是 --with-deps（裸 venv 场景）。
 const depFlag = WITH_DEPS ? [] : ['--no-deps']
-if (!WITH_DEPS) Info('装 torch 时带 --no-deps（保护 requirements-gpt-sovits.txt 里锁定的版本）。')
+if (!WITH_DEPS) Info('装 torch 时带 --no-deps（保护引擎环境里已装好的依赖）。')
 else Warn('--with-deps：会连依赖一起装，可能改动已锁定的版本。')
 
 const env = Object.assign({}, process.env, {

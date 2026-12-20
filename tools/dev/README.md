@@ -26,7 +26,7 @@
 | `probe_host.py` `probe_cli_host.py` `probe_profile_contract.py` `probe_verify_audio.py` | 需要起服务的手动探针，单测注释引用 |
 | `probe_release_contents.py` | 发行包内容的反向检查，`tools/build/04_pack_release.py` 引用 |
 | `clean_marks.cjs` `scrub_tone_safe.cjs` `scrub_tone_safe.py` `scrub_oral.js` | 注释清理工具，D2 期间还在用 |
-| `snapshot-venv-packages.py` `reconcile-venv-vs-lock.py` | venv 与锁文件对账 |
+| `snapshot-venv-packages.py` | 从 site-packages 快照包清单，供排查环境漂移 |
 | `verify-cache.ps1` | 合成缓存真机验收 |
 
 ## 归档

@@ -33,7 +33,7 @@
 随后调用 `tools/deploy/bootstrap.bat` → `tools/deploy/bootstrap.js`，依次完成：
 
 1. 定位 Python 3.11（优先内嵌运行时，其次 PATH 上的 `python3` / `python`），创建或健康检查根目录 `venv`（检查解释器可运行且 `pyvenv.cfg` 的 base 指向当前内嵌 Python；被移动、损坏或来自其它解释器的 venv 会被删除重建）；升级 pip / setuptools / wheel 并安装 uv（`TTS_NO_UV=1` 可跳过，失败自动回退 pip）。
-2. 按 `--no-deps` 安装 Python 依赖：默认 `requirements-gpt-sovits.txt`（GPT-SoVITS 与训练线完整锁定快照），优先使用 `tools/wheels` 下的本地 wheel；安装失败不会退回依赖解析器重试。
+2. 按 `--no-deps` 安装平台工具链依赖：`requirements-platform.txt`，优先使用 `tools/wheels` 下的本地 wheel；安装失败不会退回依赖解析器重试。引擎与训练线的依赖由接入向导第 2 步安装到各自环境。
 3. 调用 `tools/cli/install-torch.js` 安装 `torch` / `torchaudio` / `torchvision` 与 onnxruntime（按本机设备选择 CUDA / XPU / ROCm / CPU）；按向导选择下载项目内 ffmpeg 与 ffprobe 到 `vendor/ffmpeg/<平台>/`。
 4. 恢复根目录 Node 依赖（优先用内置 `node` 调用 `node_modules/npm/bin/npm-cli.js` 执行 `npm ci`，缺少 `package-lock.json` 时退回 `npm install`；已存在 `node_modules/.package-lock.json` 时跳过）；执行导入自检（torch、torchaudio、numpy、librosa、soundfile、transformers、jieba_fast、pyopenjtalk、ctranslate2、faster_whisper、fastapi、onnxruntime）并尝试安装 `hf_transfer`（非致命）。
 5. 按所选模型组调用 `tools/deploy/download_models.py --set <组>` 下载模型，输出部署小结（依赖、PyTorch、ffmpeg、Node 依赖状态及修复提示）。
@@ -46,18 +46,18 @@
 - 常用部署选项：
 
 ```bat
-deploy.bat --platform-only
-tools\deploy\bootstrap.bat --platform-only
+deploy.bat
+tools\deploy\bootstrap.bat
 tools\deploy\bootstrap.bat --venv-only
 node tools/deploy/bootstrap.js --dry-run
 ```
 
-  - 默认安装 `requirements-gpt-sovits.txt`；`--platform-only` 改用 `requirements-platform.txt`（`uv`、`packaging`、`hf_transfer`、`huggingface_hub`、`modelscope`），不安装 torch 与设备后端，训练线不可用；`--venv-only` 只创建/重建根 `venv` 并按平台瘦版 requirements 安装后退出，不装 torch、不下 ffmpeg、不恢复 Node 依赖、不下载模型；`--dry-run` 只打印计划和路径，不安装、不改文件。
-  - 两份 requirements 均以 `--no-deps` 安装。torch / onnxruntime 不在锁文件内，统一由 `tools/cli/install-torch.js` 安装（薄壳为 `tools/deploy/install-torch.bat` / `.sh`）；默认目标是根 `venv`，安装到引擎自己的环境时用 `--python` 指定解释器：
+  - 安装 `requirements-platform.txt`（`uv`、`packaging`、`hf_transfer`、`huggingface_hub`、`modelscope`），不安装 torch 与设备后端；旧的 `--platform-only` 保留兼容，行为与默认一致；`--venv-only` 只创建/重建根 `venv` 并按平台 requirements 安装后退出，不下 ffmpeg、不恢复 Node 依赖、不下载模型；`--dry-run` 只打印计划和路径，不安装、不改文件。
+  - 平台 requirements 以 `--no-deps` 安装。torch / onnxruntime 不进根 `venv`，统一由 `tools/cli/install-torch.js` 安装（薄壳为 `tools/deploy/install-torch.bat` / `.sh`）；安装到引擎自己的环境时用 `--python` 指定解释器：
 
 ```bat
-node tools/cli/install-torch.js --backend cuda
 node tools/cli/install-torch.js --python engines\gpt-sovits\.venv\Scripts\python.exe --backend cuda
+node tools/cli/install-torch.js --python engines/gpt-sovits/.venv/bin/python --backend cpu
 ```
 
   支持 `--backend cuda|xpu|rocm|cpu`、`--cuda cu121`、`--rocm 6.1`、`--dry-run`；也读取 `TTS_TORCH_BACKEND`、`TTS_TORCH_CUDA`、`TTS_TORCH_CPU=1`、`TTS_NO_UV=1`。
@@ -227,7 +227,7 @@ Tune 页仅在当前引擎名片 `capabilities.supports_finetune` 为 true 时�
 
 ### Q3. CUDA 不可用 / 状态徽标显示 No CUDA?
 
-`No CUDA` 来自平台向操作系统探测 NVIDIA CUDA 设备的结果；在没有 NVIDIA 显卡的机器（例如 Intel XPU 或纯 CPU 环境）上显示 `No CUDA` 属于预期状态，推理仍由对应后端执行。若本机确有 NVIDIA 显卡，确认驱动已安装且 `nvidia-smi` 可用，然后按本机设备重装 torch：根 `venv` 运行 `node tools/cli/install-torch.js --backend cuda`；引擎环境运行 `node tools/cli/install-torch.js --python <引擎解释器> --backend cuda`（例如 `engines/gpt-sovits/.venv/Scripts/python.exe`，macOS / Linux 为 `engines/gpt-sovits/.venv/bin/python`）。Intel 设备对应 `--backend xpu`，AMD/Linux 对应 `--backend rocm`，其余可用 `--backend cpu`。无 CUDA 时 Tune 页开始训练会弹出确认（极慢且 UVR5 可能不可用）；训练线当前绑定 GPT-SoVITS 引擎，非 NVIDIA 设备路径尚未完整验证。可通过 `GET /api/health` 的 `cuda` / `hardware`、`node tools/dev/check-engine-env.cjs --deep --engine <id>` 核对实际环境。
+`No CUDA` 来自平台向操作系统探测 NVIDIA CUDA 设备的结果；在没有 NVIDIA 显卡的机器（例如 Intel XPU 或纯 CPU 环境）上显示 `No CUDA` 属于预期状态，推理仍由对应后端执行。若本机确有 NVIDIA 显卡，确认驱动已安装且 `nvidia-smi` 可用，然后按本机设备向引擎环境重装 torch：`node tools/cli/install-torch.js --python <引擎解释器> --backend cuda`（例如 `engines/gpt-sovits/.venv/Scripts/python.exe`，macOS / Linux 为 `engines/gpt-sovits/.venv/bin/python`）。Intel 设备对应 `--backend xpu`，AMD/Linux 对应 `--backend rocm`，其余可用 `--backend cpu`。无 CUDA 时 Tune 页开始训练会弹出确认（极慢且 UVR5 可能不可用）；训练线当前绑定 GPT-SoVITS 引擎，非 NVIDIA 设备路径尚未完整验证。可通过 `GET /api/health` 的 `cuda` / `hardware`、`node tools/dev/check-engine-env.cjs --deep --engine <id>` 核对实际环境。
 
 ### Q4. 提示一台引擎都没有 / 某台引擎启动失败?
 

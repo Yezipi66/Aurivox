@@ -8,10 +8,10 @@
 #      「Aurivox 要成为平台，而不是一个基于 GPT-SoVITS 的项目。
 #        根环境里住着一台引擎，本身就是后者的物证。」
 #
-#  ⚠ 旧 requirements-gpt-sovits.txt 是**根 venv 的 pip freeze**，而那个 venv 装的是
-#    GSV 的依赖（torch 2.2.0+cu121 + CUDA 全套 + librosa + soundfile …）
-#    ⇒ 200 个包，6.6GB。
-#    ⛔ 后果：**新用户装平台必背 5-6GB**，哪怕他一台引擎都不装。
+#  ⚠ 曾有一份 requirements-gpt-sovits.txt 是根 venv 的 pip freeze，装的是 GSV 的依赖
+#    （torch 2.2.0+cu121 + CUDA 全套 + librosa + soundfile …）
+#    ⇒ 200 个包，6.6GB；新用户装平台必背 5-6GB，哪怕一台引擎都不装。
+#    那份锁已退役：引擎与训练线依赖归各自 .venv，根 venv 只留下面这几个工具链包。
 # ⛔ 而「用户自己下引擎」这句话就变成了空话。
 #
 #  ────────────────────────────────────────��────────────────────────────────────────
@@ -38,13 +38,8 @@
 # fastapi 全部属于「某台引擎」或「某条训练线」，⛔ 不进平台环境。
 # 
 # ────────────────────────────────────────
-# ⛔ 因为 `lib/training/python.json` 指向 `./venv/Scripts/python.exe`，
-# 而训练线要 torch 2.2.0+cu121（Owner 2026-09-29 裁决「C3 暂不做」——
-# 等真有第二个可微调引擎再说）。
-# ⇒ 今天瘦身会让**训练立刻坏掉**。
-# ⭐ 所以：新增这份瘦版 + bootstrap 加开关，默认仍走旧的（老用户零影响），
-# 等训练线也搬进 engines/<id>/.venv 之后再切默认。
-# ⚠ 这个先后顺序不是保守，是「不弄坏正在用的东西」。
+# 训练线已指向 engines/gpt-sovits/.venv（见 lib/training/python.json），
+# 平台根 venv 不再为它预留 torch；bootstrap 默认直接装这份瘦锁。
 # 
 # ────────────────────────────────────────
 # venv\Scripts\python.exe -m pip install --no-deps -r requirements-platform.txt
