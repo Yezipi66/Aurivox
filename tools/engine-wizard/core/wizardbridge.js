@@ -235,12 +235,18 @@ function parseDownloadCmd (cmd, context) {
       || ms[1].match(/--local-dir[=\s]+([^\s]+)/) || [])[1]
     return { tool: 'modelscope', source: 'modelscope', repo, dir: dir || null, raw: cmd }
   }
+  // 只有以 `hf download` / `huggingface-cli download` 开头的才是 CLI 形态。
+  //   .py 源码里扫到的片段是 `hf_hub_download(...)` 这类调用，不是 CLI 命令；
+  //   不先核对前缀，片段会被当成命令行，第一个含 `/` 的 token 被截成仓库名
+  //   （曾出现 repo = `hf_hub_download("funasr/campplus",` 这种条目）。
+  const cli = cmd.match(/^(?:hf|huggingface-cli)\s+download\s+(.*)$/)
+  if (!cli) return null
   // 先排掉以 - 开头的 token（那是参数不是位置参数）：否则
   // hf download --local-dir=x 会把参数当成模型名，等于替上游编了一个不存在的模型。
-  const rest = cmd.replace(/^(?:hf|huggingface-cli)\s+download\s+/, '')
+  const rest = cli[1]
   const toks = rest.split(/\s+/)
   const repo = toks.find((t) => t && !t.startsWith('-'))
-  if (!repo || !/^[^\s/]+\/[^\s/]+/.test(repo)) return null
+  if (!repo || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return null
   const tail = rest.slice(rest.indexOf(repo) + repo.length)
   const dir = (tail.match(/--local-dir[=\s]+([^\s]+)/) || [])[1]
   return { tool: 'hf', source: 'hf', repo, dir: dir || null, raw: cmd }

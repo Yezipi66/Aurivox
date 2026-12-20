@@ -11,6 +11,7 @@ const path = require('node:path')
 const {
   buildEngineDownloadEntries, expandEngineArgv, runtimeRepoRows,
   scanEngineScriptCandidates, scanRuntimeDownloads, scanDocDownloadCommands,
+  scanScriptDownloadCommands,
 } = require('../core/wizardbridge')
 
 function plant (opts = {}) {
@@ -268,5 +269,23 @@ test('主权重排在配套仓库前面，配套仓库仍然列出', () => {
       '主权重没排在第一位：配套仓库会占掉清单前排，接入时要多翻一屏才找得到')
     assert.ok(repos.includes('facebook/hubert-base-ls960'),
       '配套仓库不是主权重，但有些引擎缺了它就出不了声，不能直接丢掉')
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test('hf_hub_download 调用不是 CLI 命令：不许截出带函数名的假仓库', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aurivox-hf-hub-'))
+  try {
+    const dir = path.join(root, 'engines', 'demo')
+    fs.mkdirSync(path.join(dir, 'demo'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'demo', 'download_aux.py'), [
+      'from huggingface_hub import hf_hub_download',
+      'def fetch():',
+      '    return hf_hub_download(repo_id="funasr/campplus", filename="campplus_cn_common.bin")',
+    ].join('\n'))
+    const found = scanScriptDownloadCommands(dir)
+    assert.ok(!found.some((e) => /hf_hub_download/.test(e.repo || '')),
+      '调用表达式不是下载命令：' + JSON.stringify(found.map((e) => e.repo)))
+    assert.ok(!found.some((e) => /\s/.test(e.repo || '')),
+      '仓库名里不该有空白或代码片段：' + JSON.stringify(found.map((e) => e.repo)))
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
