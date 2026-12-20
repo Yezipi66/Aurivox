@@ -336,3 +336,22 @@ test('锁文件路线选 CPU ⇒ uv sync 也跳过锁里的 nvidia-* 与 triton'
   assert.ok(p.choices.excluded.includes('triton'), p.choices.excluded.join(', '))
   assert.ok(!argv[0].includes('--no-install-package numpy'), argv[0])
 })
+
+test('platform_machine 标记按架构判定：x64 Linux 选 CPU 跳过 onnxruntime-gpu 并改装 CPU 版 onnxruntime', () => {
+  if (process.arch !== 'x64') return
+  const { root } = mkdtempEngine({
+    'requirements.txt': [
+      'torch==2.2.0',
+      'numpy==1.23.4',
+      'onnxruntime; platform_machine == "aarch64" or platform_machine == "arm64"',
+      'onnxruntime-gpu==1.18.0; platform_machine == "x86_64" or platform_machine == "AMD64"',
+    ].join('\n'),
+  })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'cpu',
+    recommendedBackend: 'cpu', platform: 'linux', pythonVersion: '3.11', execute: true })
+  assert.strictEqual(p.ok, true)
+  assert.deepStrictEqual(p.choices.excluded, ['onnxruntime-gpu'])
+  const argv = envArgv(p)
+  assert.ok(argv.some((a) => /install -p .+ onnxruntime==1\.18\.0$/.test(a)),
+    `应补装 CPU 版 onnxruntime：${argv.join(' | ')}`)
+})

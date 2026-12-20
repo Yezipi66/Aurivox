@@ -371,6 +371,15 @@ function markerAllowsPlatform (marker, osName) {
     const name = { win32: 'windows', linux: 'linux', darwin: 'darwin' }[plat] || ''
     return ps[1].toLowerCase() === name
   }
+  // 架构标记：x86_64 / AMD64 与 aarch64 / arm64 两套别名按 process.arch 归一。
+  const pm = m.match(/platform_machine\s*==\s*['"]([^'"]+)['"]/)
+  if (pm) {
+    const arch = String(process.arch || '').toLowerCase()
+    const want = pm[1].toLowerCase()
+    if (arch === 'x64') return want === 'x86_64' || want === 'amd64'
+    if (arch === 'arm64') return want === 'aarch64' || want === 'arm64'
+    return arch === want
+  }
   return true
 }
 
