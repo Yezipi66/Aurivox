@@ -308,3 +308,31 @@ test('Windows 选 CPU ⇒ linux 专属的 GPU 包按平台标记本就不装，�
   const argv = envArgv(p)
   assert.ok(!argv.some((a) => / onnxruntime==/.test(a)), argv.join(' | '))
 })
+
+const LOCK_CUDA_DEPS = [
+  'version = 1', '',
+  '[[package]]', 'name = "torch"', 'version = "2.8.0"', '',
+  '[[package]]', 'name = "torchaudio"', 'version = "2.8.0"', '',
+  '[[package]]', 'name = "nvidia-cublas-cu12"', 'version = "12.8.4"', '',
+  '[[package]]', 'name = "nvidia-cudnn-cu12"', 'version = "9.10.2.21"', '',
+  '[[package]]', 'name = "triton"', 'version = "3.4.0"', '',
+  '[[package]]', 'name = "numpy"', 'version = "2.2.6"', '',
+].join('\n')
+
+test('锁文件路线选 CPU ⇒ uv sync 也跳过锁里的 nvidia-* 与 triton', () => {
+  const { root } = mkdtempEngine({
+    'pyproject.toml': '[project]\nname = "demo"\nversion = "0.1.0"\nrequires-python = ">=3.10,<3.12"\ndependencies = ["torch==2.8.*", "numpy==2.2.6"]\n',
+    'uv.lock': LOCK_CUDA_DEPS,
+  })
+  const p = buildEnvPlan({ id: 'demo', root, manifest: {}, backend: 'cpu',
+    recommendedBackend: 'cpu', platform: 'linux', pythonVersion: '3.11' })
+  assert.strictEqual(p.ok, true)
+  const argv = envArgv(p)
+  assert.match(argv[0], /^uv sync\b/, argv.join(' | '))
+  for (const n of ['torch', 'torchaudio', 'nvidia-cublas-cu12', 'nvidia-cudnn-cu12', 'triton']) {
+    assert.ok(argv[0].includes(`--no-install-package ${n}`), `应跳过 ${n}：${argv[0]}`)
+  }
+  assert.ok(p.choices.excluded.includes('nvidia-cublas-cu12'), p.choices.excluded.join(', '))
+  assert.ok(p.choices.excluded.includes('triton'), p.choices.excluded.join(', '))
+  assert.ok(!argv[0].includes('--no-install-package numpy'), argv[0])
+})

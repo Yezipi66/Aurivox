@@ -543,6 +543,17 @@ function cpuGpuOnlyAdjustments (dir, guess, route, ch, recommended) {
       extras.push(cpuName + (at >= 0 ? raw.slice(at) : ''))
     }
   }
+  // 锁文件路线：uv.lock 里还锁着 torch 的 CUDA 运行库（nvidia-*、triton 等），
+  //   只跳过 torch 自己挡不住它们；按锁里的包名再筛一遍 GPU 专属项。
+  if (route === 'lock') {
+    let lockText = ''
+    try { lockText = fs.readFileSync(path.join(dir, guess.from), 'utf8') } catch (e) { lockText = '' }
+    for (const m of lockText.matchAll(/^\s*name\s*=\s*"([^"]+)"/gm)) {
+      const name = normName(m[1])
+      if (!name || skip.includes(name) || ch.exclude.has(name) || !isGpuOnlyPackage(name)) continue
+      skip.push(name)
+    }
+  }
   return { skip, extras }
 }
 
