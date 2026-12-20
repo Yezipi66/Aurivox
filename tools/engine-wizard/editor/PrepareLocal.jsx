@@ -4,8 +4,9 @@ import React from 'react'
 import { useT } from '../../../web/src/lib/i18n'
 import Select from '../../../web/src/components/common/Select'
 import { localDirState } from './prepareState'
+import AdapterFilePicker from './AdapterFilePicker'
 
-export default function PrepareLocal ({ state, facts, factsId, engineDirs, onChange, onNext, onReload }) {
+export default function PrepareLocal ({ state, facts, factsId, engineDirs, onChange, onNext, onReload, onDone }) {
   const { t } = useT()
   const id = (state && state.id) || ''
   const dirs = (engineDirs || []).filter((d) => d.id && !d.id.startsWith('_'))
@@ -33,6 +34,10 @@ export default function PrepareLocal ({ state, facts, factsId, engineDirs, onCha
         {t('For an engine with no upstream repository: place the local adapter (for example shim.py) and its requirements.txt under engines/<id>/ first. The platform uses that directory as it is and does not clone anything.',
           '适用于没有上游仓库的引擎：请先将本地适配器（例如 shim.py）与依赖清单 requirements.txt 放入 engines/<id>/。平台直接使用该目录中已有的文件，不执行克隆。')}
       </p>
+
+      {id && (
+        <AdapterFilePicker id={id} onDone={onDone || onReload} onChanged={onChange} />
+      )}
 
       {status === 'no-id' && (
         <div className="msg msg-info">

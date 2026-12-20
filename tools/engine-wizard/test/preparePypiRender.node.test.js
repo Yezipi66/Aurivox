@@ -31,6 +31,7 @@ function loadComponent () {
     if (/i18n/.test(id)) return { useT: () => ({ t: (en, zh) => zh || en }) }
     if (/\.\/prepareState$/.test(id)) return stateMod.exports
     if (/\.\/postJson$/.test(id)) return { postJson: async () => ({ ok: true }) }
+    if (/AdapterFilePicker/.test(id)) return () => React.createElement('div', null, '适配器源码')
     throw new Error('PreparePypi 的依赖不该被求值：' + id)
   }
   const mod = { exports: {} }

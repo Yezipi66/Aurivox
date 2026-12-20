@@ -27,6 +27,7 @@ const { reflectAndBuildAsync } = require('./paramsFromReflect')
 const { engineDirForRead, engineRoot } = require('./wizardRoot')
 const { validateId } = require('./save')
 const { preparePypiSource } = require('./pypiSource')
+const { writeAdapterSource } = require('./adapterSource')
 const { listEnvironmentPackages } = require('./envPackages')
 const https = require('node:https')
 
@@ -975,6 +976,21 @@ function handlePypiSource (req, res) {
     if (err) { json(res, 400, { ok: false, code: 'BAD_JSON', error: err.message }); return }
     if (body.tooBig) { json(res, 413, { ok: false, error: 'body too big' }); return }
     const r = preparePypiSource({ id: body.id, spec: body.spec, execute: body.execute === true })
+    json(res, r.ok ? 200 : 400, r)
+  })
+  return true
+}
+
+// POST /wizard/adapter-source  收纳引擎侧适配器源码，不克隆、不改写名片。
+function handleAdapterSource (req, res) {
+  if (req.method !== 'POST') return false
+  if (!req.url || !req.url.startsWith('/wizard/adapter-source')) return false
+  if (req.url.startsWith('/wizard/adapter-source/')) return false
+  readBody(req, (err, body) => {
+    if (err) { json(res, 400, { ok: false, code: 'BAD_JSON', error: err.message }); return }
+    if (body.tooBig) { json(res, 413, { ok: false, error: 'body too big' }); return }
+    const r = writeAdapterSource({ id: body.id, fileName: body.fileName,
+      content: body.content, execute: body.execute === true })
     json(res, r.ok ? 200 : 400, r)
   })
   return true
@@ -4031,7 +4047,7 @@ function handleResetProgress (req, res) {
 }
 
 module.exports = {
-  handleState, handleResolve, handlePypiSource, handleProbe, handleDeps, handleHardware,
+  handleState, handleResolve, handlePypiSource, handleAdapterSource, handleProbe, handleDeps, handleHardware,
   handleClone, handleEnv, handleDownload, handleDownloadProgress, handleDownloadAttach, handleDownloadFiles, handleModels,
   handleDownloadManifest, handleDownloadFile, handleDownloadUrl, handleDownloadCancel, handleRunScript, handleHfToken, handleModelscopeToken,
   handleDownloadEntries, handleDownloadDir, handleFsBrowse, handlePickDir, handleEngineDownload,

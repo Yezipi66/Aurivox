@@ -448,7 +448,7 @@ export default function StepPrepare ({ state, facts, factsId, onChange, onDone, 
 
       {sourceMode === 'local' ? (
         <PrepareLocal state={state} facts={facts} factsId={factsId} engineDirs={engineDirs}
-          onChange={onChange} onNext={onNext} onReload={onReload} />
+          onChange={onChange} onDone={onDone} onNext={onNext} onReload={onReload} />
       ) : sourceMode === 'pypi' ? (
         <PreparePypi state={state} facts={facts} factsId={factsId}
           onChange={onChange} onDone={onDone} onNext={onNext} onReload={onReload} />

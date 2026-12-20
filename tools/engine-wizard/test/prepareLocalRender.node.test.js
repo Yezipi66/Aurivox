@@ -35,6 +35,7 @@ function loadComponent () {
       }, props.children)
     }
     if (/\.\/prepareState$/.test(id)) return stateMod.exports
+    if (/AdapterFilePicker/.test(id)) return () => React.createElement('div', null, '适配器源码')
     throw new Error('PrepareLocal 的依赖不该被求值：' + id)
   }
   const mod = { exports: {} }

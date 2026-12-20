@@ -65,7 +65,7 @@ export function purgeOrphanKeys () {
 const PERSIST_KEY = NS + 'wz'
 
 export const PERSIST_SHAPE = {
-  url: '', id: '', cloneUrl: '', repoUrl: '', sourceKind: '', pypiSpec: '',
+  url: '', id: '', cloneUrl: '', repoUrl: '', sourceKind: '', pypiSpec: '', adapterFile: '',
 }
 
 export function loadPersist () {
@@ -74,7 +74,8 @@ export function loadPersist () {
   const sourceKind = ['repo', 'local', 'pypi'].includes(v.sourceKind) ? v.sourceKind : ''
   return { ...PERSIST_SHAPE, url: v.url || '', id: v.id || '',
     cloneUrl: v.cloneUrl || '', repoUrl: v.repoUrl || '',
-    sourceKind, pypiSpec: typeof v.pypiSpec === 'string' ? v.pypiSpec : '' }
+    sourceKind, pypiSpec: typeof v.pypiSpec === 'string' ? v.pypiSpec : '',
+    adapterFile: typeof v.adapterFile === 'string' ? v.adapterFile : '' }
 }
 
 /** 写持久段。patch 只写给出的键，其余沿用已存的值。 */

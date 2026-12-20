@@ -4,6 +4,7 @@ import React from 'react'
 import { useT } from '../../../web/src/lib/i18n'
 import { localDirState } from './prepareState'
 import { postJson } from './postJson'
+import AdapterFilePicker from './AdapterFilePicker'
 
 function guessName (spec) {
   const m = String(spec || '').trim().match(/^([A-Za-z0-9][A-Za-z0-9._-]*)/)
@@ -69,6 +70,8 @@ export default function PreparePypi ({ state, facts, factsId, onChange, onDone, 
         '依赖声明将写入 engines/<id>/requirements.txt，供第 2 步安装。'
           + '此来源不克隆仓库，适配器与调用形态在后续步骤声明。')}
       </p>
+
+      <AdapterFilePicker id={id} onDone={onDone} onChanged={onChange} />
 
       {result && !result.ok && (
         <div className="msg msg-danger">{result.errorZh || result.error}</div>
