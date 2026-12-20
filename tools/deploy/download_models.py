@@ -104,8 +104,8 @@ MS_FUNASR = [
 
 # 直链（失效时更新为可用的源）
 URL_LID176 = "https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin"
-# G2PW: 官方以整包 zip 分发（含 g2pW.onnx 与配套字典字表）。发行包已内置配套文件，
-# 只缺权重 g2pW.onnx，故这里下载官方 zip 后仅抽出 g2pW.onnx 写入既有 G2PWModel/ 目录。
+# G2PW: 官方以整包 zip 分发（含 g2pW.onnx 与配套字典字表）。整包解到 G2PWModel/ 目录，
+# 缺配套字典时中文多音字会静默退回 pypinyin。
 URL_G2PWMODEL_ZIP = "https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/G2PWModel.zip"
 
 # 相对项目根的目录
@@ -230,7 +230,7 @@ MANIFEST = {
          os.path.join(UVR, "roformer", "MelBandRoformer.ckpt"), 200_000_000),
     ],
     "g2pw": [
-        # 下载官方 G2PWModel.zip，仅抽出 g2pW.onnx。落点只有一个：
+        # 下载官方 G2PWModel.zip，解出 g2pW.onnx 与配套字典。落点只有一个：
         # models/tts/gpt-sovits/G2PWModel/ (= paths.js MODEL_ASSETS.g2pw)。
         ("g2pzip", URL_G2PWMODEL_ZIP,
          os.path.join(PRE, "G2PWModel", "g2pW.onnx"), 50_000_000),
@@ -353,30 +353,50 @@ def apply_mirror(url, mirror):
     return url
 
 
+def extract_g2pw_zip(zpath, dest_onnx, minb):
+    """从 G2PWModel.zip 解出 g2pW.onnx 与配套字典到同一目录。
+
+    onnx 先写 .part 并校验大小，过小视为源结构变化并中止，不留下不完整权重。
+    """
+    dest_dir = os.path.dirname(dest_onnx)
+    os.makedirs(dest_dir, exist_ok=True)
+    onnx_member = None
+    extras = []
+    with zipfile.ZipFile(zpath) as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            base = os.path.basename(info.filename)
+            if not base or base.startswith("."):
+                continue
+            if base.lower() == "g2pw.onnx":
+                onnx_member = info.filename
+            elif base != "record.log":
+                extras.append((info.filename, base))
+        if onnx_member is None:
+            raise RuntimeError("zip 内未找到 g2pW.onnx, 源结构可能已变。")
+        part = dest_onnx + ".part"
+        with zf.open(onnx_member) as src, open(part, "wb") as fh:
+            shutil.copyfileobj(src, fh)
+        size = os.path.getsize(part)
+        if size < minb:
+            os.remove(part)
+            raise RuntimeError(f"抽出的 g2pW.onnx 过小 ({human(size)} < {human(minb)}), 源可能不对。")
+        for member, base in extras:
+            with zf.open(member) as src, open(os.path.join(dest_dir, base), "wb") as fh:
+                shutil.copyfileobj(src, fh)
+    os.replace(part, dest_onnx)
+    return size
+
+
 def fetch_g2pw_zip(zip_url, dest_onnx, minb, mirror, quiet=False):
-    """下载 G2PWModel.zip，仅抽出 g2pW.onnx 写到 dest_onnx。"""
+    """下载 G2PWModel.zip，解出 g2pW.onnx 与配套字典到 dest_onnx 所在目录。"""
     url = apply_mirror(zip_url, mirror)
     with tempfile.TemporaryDirectory() as td:
         zpath = os.path.join(td, "G2PWModel.zip")
         # zip 本身较大，下限取 1，真正的大小校验落在抽出的 onnx 上。
         download_url(url, zpath, 1, mirror, quiet)
-        with zipfile.ZipFile(zpath) as zf:
-            member = None
-            for n in zf.namelist():
-                if os.path.basename(n).lower() == "g2pw.onnx":
-                    member = n
-                    break
-            if member is None:
-                raise RuntimeError("zip 内未找到 g2pW.onnx, 源结构可能已变。")
-            os.makedirs(os.path.dirname(dest_onnx), exist_ok=True)
-            with zf.open(member) as src, open(dest_onnx + ".part", "wb") as fh:
-                shutil.copyfileobj(src, fh)
-    size = os.path.getsize(dest_onnx + ".part")
-    if size < minb:
-        os.remove(dest_onnx + ".part")
-        raise RuntimeError(f"抽出的 g2pW.onnx 过小 ({human(size)} < {human(minb)}), 源可能不对。")
-    os.replace(dest_onnx + ".part", dest_onnx)
-    return size
+        return extract_g2pw_zip(zpath, dest_onnx, minb)
 
 
 def try_hf_download(repo, path, dest, mirror, quiet=False):
