@@ -26,9 +26,9 @@
 | W2 | 统一入口 | 名片 `registration.environment.entry` 指向 `lib/engines/host.py`；`invocation.kind` 只取 `python` 或 `cli`；没有 `base_url` 专用管线 | `engines/edge-tts/manifest.json`、`lib/engines/hostProfile.js` | 已具备[读码] |
 | W3 | Python 调用形态 | `invocation.python` 声明模块、类、方法、`bind.text`、`returns=generator`、`generator_item=tuple_sr_audio` | `engines/edge-tts/manifest.json`、`lib/engines/host.py` | 已具备[读码] |
 | W4 | 上游适配层 | 引擎目录内存在薄适配器，把上游 Python API 的返回翻译成宿主认的采样率与音频帧；平台核心不含该翻译逻辑 | `engines/edge-tts/edge_tts_engine.py` | 已具备[读码] |
-| W5 | 适配器可复现 | 向导能生成或收纳适配器源码；从版本库重建后，名片指向的模块仍存在 | `tools/engine-wizard/core/clone.js` 只覆盖 git clone 流程 | 缺口 |
+| W5 | 适配器可复现 | 向导能收纳适配器源码；源码随引擎目录保存，平台核心重建后名片指向的模块仍存在 | `tools/engine-wizard/core/adapterSource.js`、`/wizard/adapter-source`、向导第 1 步界面 | 已具备[实测] |
 | W6 | 无本地权重 | `models.required: []` 且不声明 `environment.checkpoints`；第 3 步明确显示无需本地权重，而不是空清单或缺失告警 | `engines/edge-tts/manifest.json`、`/wizard/download-entries`、`/wizard/verify/checks` | 已具备[实测] |
-| W7 | 第 1 步来源 | 向导能声明 PyPI-only、本地适配器、无仓库源码这一种来源；现有 git clone 流程不是唯一入口 | `tools/engine-wizard/core/clone.js` | 缺口 |
+| W7 | 第 1 步来源 | 向导能声明 PyPI-only、本地适配器、无仓库源码来源；git clone 不是唯一入口 | `tools/engine-wizard/core/pypiSource.js`、`/wizard/pypi-source`、向导第 1 步界面 | 已具备[实测] |
 | W8 | 参数单一事实 | `speaker`、`rate`、`volume`、`pitch` 只写在 `invocation.python.parameters[]`；投影后进入 `param_schema`、`param_keys`、`payload_keys`；`lib/` 与 9886 前端没有这些参数名 | `lib/engines/contract.js`、`lib/engines/parameterDeclaration.js`、`lib/engines/profile/paramSchema.js` | 已具备[读码] |
 | W9 | 引擎描述透出 | `/api/engines` 返回 `param_schema`、`streaming`、`input_modes`、`mapped_keys`、`language`、`pron` 等描述，前端据此决定控件是否出现 | `lib/routes/engines.js` 的 `describeEngine()` | 已具备[读码] |
 | W10 | 9886 动态面板 | 合成页按 `param_schema` 渲染常用与高级参数，按 `choices`、`source`、`allow_custom`、`only_when` 决定控件行为；没有写死引擎参数名 | `web/src/lib/engines.js`、9886 真实界面 | 已具备[实测] |
@@ -51,13 +51,18 @@
 - W15：第 5 步 A 级真跑通过，生成 123308 字节 WAV，24000 Hz、单声道、16 位、2.568 秒，宿主与探针读到的 WAV 头一致；`acceptance.status=pass`。
 - W16：A 级请求键为 `text`、`speaker`、`rate`、`volume`、`pitch`，权重摘要为空；没有参考音频，也没有把云端合成伪装成本地推理的字段。
 
+## 第三步复验记录
+
+- W7：向导第 1 步新增 `PyPI 依赖` 来源。填入 `package-name==1.2.3` 与目录名后，端点写入 `engines/<id>/requirements.txt`，第 1 步完成状态由 install-state 判为已完成；来源标记、依赖声明与目录名进入持久段。非法链接、`git+` 地址、本地路径、pip 选项与多行声明均被拒绝。真实界面完成一次准备后，文件内容与请求声明一致。修复落在提交 `c6d4d0de`。
+- W5：PyPI 依赖与本地目录来源共用适配器文件收纳入口。选择 `.py` 文件后，端点写入 `engines/<id>/`，文件名进入持久段；已有不同源码不静默覆盖。真实界面收纳 `engine_adapter.py` 后，文件按原字节保存，包含原始换行。模块名与调用形态仍在第 4 步声明，平台核心不持有适配器翻译逻辑。修复落在提交 `de28fbd9`。
+- 两项修复均补了纯函数测试、界面渲染测试与端点注册守卫；文案、注释、样式守卫共 40 条全绿。
+
 ## 当前结论
 
 - 平台核心链路具备接受 Web TTS 的抽象能力：统一入口、名片参数、9886 动态面板、请求透传、broker 流式转发、A 级验收均已完成实测。
 - W14 是本轮发现的真实缺口：`/v1/audio/speech` 裸音色路径过去只读配方中的参数格子，请求自身的 `engine_params` 被丢弃。该缺口已修复并补回归测试。
-- 当前缺口集中在接入流程产品化：第 1 步没有 PyPI-only 或本地适配器来源，适配器源码不由向导生成或收纳。
-- 上一轮把 `edge-tts` 接成可用状态时，适配器由人工写入引擎目录，第 1 步靠手工绕过。该事实不计入平台能力。
-- 下一步只做两件事：补 W5 适配器生成或收纳，补 W7 第 1 步来源。
+- 接入流程产品化缺口已补齐：第 1 步具备 PyPI-only 与本地适配器来源，适配器源码可由向导收纳并随引擎目录搬运。
+- 适配器源码的模块名、类名与调用形态仍由第 4 步按名片契约声明。这是平台边界，不是人工绕过。
 
 ## 复验输入
 
